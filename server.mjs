@@ -1,0 +1,85 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {collect} from './collector.mjs';
+import {exchangeRate} from './exchange.mjs';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.PORT || 4317);
+const desktop = process.env.TOKENSCOPE_DESKTOP === '1';
+const settingsFile = path.join(desktop ? path.join(process.env.LOCALAPPDATA, 'TokenScope', 'data') : path.join(root, '.local'), 'billing.json');
+const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/style.css','style.css'],['/icons.js','icons.js'],['/charts.js','charts.js'],['/mark.svg','mark.svg']]);
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
+assets.set('/pricing.js','pricing.js');
+let snapshot, scanning, saving = Promise.resolve();
+async function settings() {
+  try { return JSON.parse(await fs.readFile(settingsFile, 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return { rates:{}, bills:{} }; throw e; }
+}
+function isPrice(n) { return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1e12; }
+function validate(edit) {
+  if (edit.kind === 'rate') return typeof edit.model === 'string' && edit.model.length > 0 && edit.model.length < 200 && (edit.value===null||['input','read','write','output'].every(k => isPrice(edit.value?.[k])));
+  return edit.kind === 'bill' && /^\d{4}-\d{2}-\d{2}$/.test(edit.date) && (edit.value === null || isPrice(edit.value));
+}
+async function updateSettings(edit) {
+  const state = await settings();
+  if (edit.kind === 'rate'&&edit.value===null) delete state.rates[edit.model];
+  else if (edit.kind === 'rate') state.rates = {...state.rates, [edit.model]:edit.value};
+  else if (edit.value === null) delete state.bills[edit.date];
+  else state.bills[edit.date] = edit.value;
+  await fs.mkdir(path.dirname(settingsFile), {recursive:true});
+  await fs.writeFile(settingsFile + '.tmp', JSON.stringify(state, null, 2));
+  await fs.rename(settingsFile + '.tmp', settingsFile);
+  return state;
+}
+const server = http.createServer(async (req,res) => {
+  const send = (code, type, data) => {
+    res.writeHead(code, {'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"}); res.end(data);
+  };
+  try {
+    const boundPort = server.address().port;
+    const hosts = ['127.0.0.1:'+boundPort,'localhost:'+boundPort];
+    if (!hosts.includes(req.headers.host)) return send(403,'text/plain','本机访问专用');
+    const url = new URL(req.url, 'http://' + req.headers.host);
+    if (url.pathname === '/api/usage' && req.method === 'GET') {
+      if (!snapshot || Date.now()-snapshot.updated > 10000 || url.searchParams.has('refresh')) {
+        scanning ??= collect().then(data => snapshot = data).finally(() => scanning = null);
+        await scanning;
+      }
+      const [billing,fx]=await Promise.all([settings(),exchangeRate()]);
+      return send(200,'application/json',JSON.stringify({...snapshot,billing,fx}));
+    }
+    if (url.pathname === '/api/billing' && req.method === 'POST') {
+      if (req.headers.origin !== url.origin || req.headers['content-type'] !== 'application/json') return send(403,'text/plain','仅支持本机页面操作');
+      let body = '';
+      for await (const chunk of req) { body += chunk; if (body.length > 8192) return send(413,'text/plain','数据过大'); }
+      let edit;
+      try { edit = JSON.parse(body); } catch { return send(400,'text/plain','数据格式错误'); }
+      if (!edit || !validate(edit)) return send(400,'text/plain','请检查金额和日期');
+      const operation = saving.then(() => updateSettings(edit));
+      saving = operation.catch(() => {});
+      return send(200,'application/json',JSON.stringify(await operation));
+    }
+    if (req.method !== 'GET' || !assets.has(url.pathname)) return send(404,'text/plain','页面不存在');
+    const asset = assets.get(url.pathname);
+    send(200,mime[path.extname(asset)],await fs.readFile(path.join(root,'public',asset)));
+  } catch { send(500,'text/plain','读取本地数据失败，请检查日志或费用文件的访问权限。'); }
+});
+let triedAlternate = false;
+server.on('error',e=>{
+  if(desktop && e.code==='EADDRINUSE' && !triedAlternate){
+    triedAlternate=true;
+    server.listen(0,'127.0.0.1');
+    return;
+  }
+  console.error(e.code==='EADDRINUSE'?'端口已被占用，请打开已有看板或设置 PORT 后重启。':e.message);
+  process.exit(1);
+});
+server.once('listening',()=>console.log('TokenScope  http://127.0.0.1:'+server.address().port));
+if(desktop){
+  // The launcher owns this pipe. Its closure also stops the collector after a crash.
+  process.stdin.once('end',()=>process.exit(0));
+  process.stdin.resume();
+}
+server.listen(port,'127.0.0.1');

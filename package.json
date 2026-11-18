@@ -1,0 +1,8 @@
+{
+  "name": "tokenscope-local",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs", "dev": "node server.mjs", "package:windows": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File desktop/build.ps1" },
+  "engines": { "node": ">=22.16" }
+}

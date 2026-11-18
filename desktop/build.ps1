@@ -1,0 +1,92 @@
+# Build a self-contained, current-user Windows x64 installer.
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
+$cacheDir = Join-Path $env:LOCALAPPDATA 'TokenScope.BuildCache'
+$buildBase = Join-Path $root '.build'
+$work = Join-Path $buildBase ([Guid]::NewGuid().ToString('N'))
+$payload = Join-Path $work 'payload'
+$releaseDir = Join-Path $root 'release'
+$null = [IO.Directory]::CreateDirectory($cacheDir)
+$null = [IO.Directory]::CreateDirectory($payload)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Get-Digest([string]$File) {
+    $stream = [IO.File]::OpenRead($File)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-','') }
+    finally { $algorithm.Dispose(); $stream.Dispose() }
+}
+function Get-Archive([string]$Name, [string]$Url, [string]$Hash) {
+    $target = Join-Path $cacheDir $Name
+    if ((Test-Path -LiteralPath $target) -and (Get-Digest $target) -eq $Hash) { return $target }
+    $tempFile = Join-Path $work $Name
+    & curl.exe --fail --location --silent --show-error --retry 2 --output $tempFile $Url
+    if ($LASTEXITCODE -ne 0 -or (Get-Digest $tempFile) -ne $Hash) {
+        throw "Download or SHA-256 validation failed: $Name"
+    }
+    Copy-Item -LiteralPath $tempFile -Destination $target -Force
+    return $target
+}
+function Copy-ZipFile($Zip, [string]$EntryName, [string]$Destination) {
+    $entry = $Zip.GetEntry($EntryName)
+    if (!$entry) { throw "Missing dependency file: $EntryName" }
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Destination))
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $Destination)
+}
+try {
+    $nsisZip = Get-Archive 'nsis.zip' 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip' 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1'
+    $nodeZip = Get-Archive 'node.zip' 'https://nodejs.org/dist/v22.23.5/node-v22.23.5-win-x64.zip' '4A191082E9706866830379D577D2CC8A50C776FCD9436A8D061B063ED0D9A0E3'
+    $webZip = Get-Archive 'webview.zip' 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg' '90778DEB1B77E36292828B4B5833C9255C27533F40E0DDD55891AE718944EDC4'
+    [IO.Compression.ZipFile]::ExtractToDirectory($nsisZip, $work)
+    $app = Join-Path $payload 'app'
+    $notices = Join-Path $payload 'licenses'
+    $zip = [IO.Compression.ZipFile]::OpenRead($nodeZip)
+    try {
+        Copy-ZipFile $zip 'node-v22.23.5-win-x64/node.exe' (Join-Path $app 'node.exe')
+        Copy-ZipFile $zip 'node-v22.23.5-win-x64/LICENSE' (Join-Path $notices 'Node-LICENSE.txt')
+    } finally { $zip.Dispose() }
+    $zip = [IO.Compression.ZipFile]::OpenRead($webZip)
+    try {
+        foreach ($dll in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll')) {
+            Copy-ZipFile $zip "lib/net462/$dll" (Join-Path $payload $dll)
+        }
+        Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
+        foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
+    } finally { $zip.Dispose() }
+    foreach ($name in @('server.mjs','agents.mjs','collector.mjs','exchange.mjs','package.json')) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
+    }
+    $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg')) {
+        Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
+    }
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $icon = Join-Path $PSScriptRoot 'TokenScope.ico'
+    & $csc /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 "/win32icon:$icon" "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\TokenScope.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\TokenScope.cs"
+    if ($LASTEXITCODE -ne 0) { throw 'Desktop launcher compilation failed.' }
+    $cleanup = Join-Path $work 'uninstall-files.nsh'
+    $lines = @(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {
+        'Delete "$INSTDIR\' + $_.FullName.Substring($payload.Length+1) + '"'
+    })
+    $lines += @(Get-ChildItem -LiteralPath $payload -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+        'RMDir "$INSTDIR\' + $_.FullName.Substring($payload.Length+1) + '"'
+    })
+    [IO.File]::WriteAllLines($cleanup, [string[]]$lines, [Text.Encoding]::UTF8)
+    $name = "TokenScope-Setup-$version-windows-x64.exe"
+    $output = Join-Path $work $name
+    & "$work\nsis-3.11\makensis.exe" /V2 /INPUTCHARSET UTF8 "/DAPP_VERSION=$version" "/DOUTPUT=$output" "/DICON_FILE=$icon" "/DPAYLOAD=$payload" "/DCLEANUP=$cleanup" "$PSScriptRoot\installer.nsi"
+    if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+    $null = [IO.Directory]::CreateDirectory($releaseDir)
+    $release = Join-Path $releaseDir $name
+    Copy-Item -LiteralPath $output -Destination $release -Force
+    $digest = (Get-Digest $release).ToLowerInvariant()
+    [IO.File]::WriteAllText("$release.sha256", "$digest  $name" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    Write-Output "Installer: $release"
+    Write-Output "SHA-256: $digest"
+} finally {
+    $resolved = (Resolve-Path -LiteralPath $work).Path
+    if ([IO.Path]::GetDirectoryName($resolved) -eq $buildBase -and [IO.Path]::GetFileName($resolved) -match '^[a-f0-9]{32}$') {
+        Remove-Item -Recurse -Force -LiteralPath $resolved
+    }
+}
