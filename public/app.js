@@ -31,7 +31,9 @@ currencyControl.className='seg currency-switch';currencyControl.setAttribute('ro
 currencyControl.innerHTML='<button data-currency="USD" aria-label="以美元查看">$ USD</button><button data-currency="CNY" aria-label="以人民币查看">¥ CNY</button>';
 $('.controls').prepend(currencyControl);
 const selectedDay=$('#custom-day');
-selectedDay.value=dateKey(new Date());
+let today=dateKey(new Date());
+selectedDay.value=today;
+$('#range').value='today';
 const agentFilter=document.createElement('select');
 agentFilter.className='agent-filter';agentFilter.setAttribute('aria-label','筛选 Agent 工具');
 $('.controls').prepend(agentFilter);
@@ -190,6 +192,11 @@ const chartResize=new ResizeObserver(entries=>{
   }
 });
 function render(){
+  const currentDay=dateKey(new Date());
+  if(currentDay!==today){
+    if($('#range').value!=='custom')selectedDay.value=currentDay;
+    today=currentDay;
+  }
   const page=route(),hideFilters=page==='sources'||page==='pricing',titles={overview:'用量总览',models:'模型明细',sources:'数据源',ledger:'费用明细',pricing:'模型定价'};
   document.querySelectorAll('[data-nav]').forEach(n=>{if(n.dataset.nav===page)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');});
   $('#page-title').textContent=titles[page];
@@ -285,4 +292,7 @@ document.addEventListener('pointerout',e=>{const plot=e.target.closest?.('.plot'
 document.addEventListener('keydown',e=>{if(e.target.matches('.plot')&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();showTip(e.target,Math.max(0,Math.min(bins.length-1,Number(e.target.dataset.index??-1)+(e.key==='ArrowLeft'?-1:1))));}});
 document.addEventListener('focusout',e=>{if(e.target.matches('.plot'))e.target.querySelector('.tip').hidden=true;});
 window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && $('#range').value==='today' && today!==dateKey(new Date()))reload();
+});
 render();reload();setInterval(()=>{if(!document.hidden&&!$('#billing-dialog').open&&!$('#search')?.matches(':focus'))reload();},60000);

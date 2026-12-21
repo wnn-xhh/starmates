@@ -87,20 +87,26 @@ async function scanFile(file, source) {
     files.set(file, state);
   }
   if (stat.size > state.offset) {
-    const reader = fs.createReadStream(file, { start: state.offset, end: stat.size - 1, encoding: 'utf8' });
-    let tail = '';
+    const reader = fs.createReadStream(file, { start: state.offset, end: stat.size - 1, highWaterMark: 512 * 1024 });
+    // A single tool result may span hundreds of chunks. Join its bytes only once.
+    const parts = [];
     for await (const chunk of reader) {
-      const lines = (tail + chunk).split('\n');
-      tail = lines.pop();
-      for (const line of lines) {
-        state.offset += Buffer.byteLength(line) + 1;
-        // Skip chat and tool content without deserializing the message.
-        const type = line.match(/"type"\s*:\s*"([^"]+)"/)?.[1];
-        if (source === 'Codex' && !['session_meta','turn_context','event_msg','token_usage_record'].includes(type)) continue;
-        if (source === 'Codex' && type === 'event_msg' && !line.includes('"token_count"')) continue;
-        if (source === 'Claude Code' && !line.includes('"usage"')) continue;
-        try { ingest(state, JSON.parse(line), source); } catch { state.errors++; }
+      let start = 0;
+      for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+        const fragment = chunk.subarray(start, end);
+        const line = parts.length ? Buffer.concat([...parts, fragment]) : fragment;
+        parts.length = 0;
+        start = end + 1;
+        state.offset += line.length + 1;
+        if (source === 'Codex') {
+          const header = line.toString('utf8', 0, 256);
+          const type = header.match(/"type"\s*:\s*"([^"]+)"/)?.[1];
+          if (type && !['session_meta','turn_context','event_msg','token_usage_record'].includes(type)) continue;
+          if (type === 'event_msg' && !line.includes('"token_count"')) continue;
+        } else if (!line.includes('"usage"')) continue;
+        try { ingest(state, JSON.parse(line.toString('utf8')), source); } catch { state.errors++; }
       }
+      if (start < chunk.length) parts.push(chunk.subarray(start));
     }
   }
   state.size = stat.size;

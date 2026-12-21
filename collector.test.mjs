@@ -22,7 +22,8 @@ test('deduplicates response and context counters across a compaction and a repea
   const line=(type,payload)=>JSON.stringify({timestamp:at,type,payload})+'\n';
   const response=(id,total)=>line('token_usage_record',{thread_id:'thread',response_id:id,usage,thread_token_usage:{total_tokens:total}});
   const context=total=>line('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:usage}});
-  await fs.writeFile(log,line('session_meta',{id:'thread'})+line('turn_context',{model:'sample'})+
+  const largeResult=line('response_item',{text:'示例'.repeat(200000)});
+  await fs.writeFile(log,line('session_meta',{id:'thread'})+largeResult+line('turn_context',{model:'sample'})+
     response('one',120)+context(120)+response('two',240)+context(132)+context(132));
   const third=response('three',360);
   await fs.appendFile(log,third.slice(0,45));
