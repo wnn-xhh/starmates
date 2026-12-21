@@ -13,8 +13,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("TokenScope")]
 [assembly: AssemblyDescription("本机 AI 用量与费用看板")]
 [assembly: AssemblyProduct("TokenScope")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 internal static class Program
 {

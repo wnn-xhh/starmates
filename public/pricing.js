@@ -127,7 +127,18 @@ put(['grok-4.5-build-free'],'xAI','USD','https://docs.x.ai/developers/models/gro
 ],{conditional:true,note:'表中为 Grok 4.5 API 参考价。Build 限免渠道不套用该价格。'});
 put(['codex-auto-review'],'OpenAI','USD','https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan',[],{conditional:true,note:'使用 ChatGPT 账户登录时审核免费，日志未确认登录方式。'});
 put(['hy4-free'],'WorkBuddy','CNY','https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Task-Bar',[],{conditional:true,note:'工具内免费渠道标识，尚无对应公开 API 单价。'});
-export const officialPrice=name=>catalog.get(key(name));
+// Keep the built-in prices intact so a failed download never erases a rate.
+let downloaded=new Map();
+export function setDownloadedPrices(entries){
+  downloaded=new Map(entries.map(entry=>[key(entry.name),entry]));
+}
+export function officialPrice(name){
+  const id=key(name);
+  const bundled=catalog.get(id);
+  if(bundled?.conditional)return bundled;
+  if(id.startsWith('grok-')&&id.endsWith('-latest'))return downloaded.get(id.slice(0,-7))??bundled;
+  return downloaded.get(id)??bundled;
+}
 
 // Published State Council holiday schedules. Weekends are always off-peak.
 const holidays={

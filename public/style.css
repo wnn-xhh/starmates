@@ -21,4 +21,26 @@ nav a{align-self:stretch}
 @media(max-width:400px){nav a{gap:3px;font-size:12px}nav a .icon{width:13px}}
 .sources-table .coverage{max-width:230px;white-space:normal;text-align:left;font:12px/1.6 var(--font);color:var(--muted)}.sources-table th:nth-last-child(2){text-align:left}.source-state{font:12px var(--font);color:#756647;background:#f5f1e8;border-radius:5px;padding:4px 7px}.source-state.measured{color:#267e72;background:#eaf6f2}.detail-panel+.definitions{margin-top:18px}.big.reported{white-space:normal;font:600 clamp(15px,1.5vw,25px)/1.4 var(--numbers);letter-spacing:-.3px;overflow-wrap:anywhere}
 @media(max-width:610px){.heading{flex-wrap:wrap}.controls{justify-content:flex-start}.agent-filter{max-width:118px;height:36px}.sources-table .coverage{min-width:150px}.panel-heading>.muted{font-size:10px}}
+.price-sync{margin-bottom:16px;padding:18px 21px}
+.sync-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sync-top p,.price-sync summary,.sync-grid,.price-sync .sync-warning{font-size:13px;color:#52647e}
+.sync-top p{margin:5px 0 0}
+#sync-prices{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;padding:0 15px;min-height:40px;color:white;background:#295ce0;border:0;border-radius:9px;transition:transform .15s,background .15s}
+#sync-prices:hover:enabled{background:#204fc9;transform:translateY(-1px)}
+#sync-prices:active:enabled{transform:scale(.97)}
+#sync-prices:disabled{background:#506eaa;cursor:progress}
+.price-sync details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.price-sync summary{cursor:pointer;color:#315cb5;width:fit-content}
+.price-sync :focus-visible,#price-filter:focus-visible{outline:3px solid #88adff;outline-offset:3px}
+.sync-grid{margin-top:10px;font-variant-numeric:tabular-nums}
+.sync-grid>div{display:grid;grid-template-columns:1.2fr 1fr 1fr 1.3fr;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #ecf0f5}
+.sync-grid time{text-align:right}
+.price-sync .sync-warning{color:#935211}
+@media(max-width:610px){
+  .price-sync{padding:15px 14px}
+  .sync-top h2{font-size:15px}
+  #sync-prices{padding:0 10px;min-height:44px}
+  .sync-grid>div{grid-template-columns:1fr 1.3fr;gap:4px}
+  .sync-grid>div span:nth-child(2){text-align:right}
+}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

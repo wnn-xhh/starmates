@@ -54,7 +54,7 @@ try {
         Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
         foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
     } finally { $zip.Dispose() }
-    foreach ($name in @('server.mjs','agents.mjs','collector.mjs','exchange.mjs','package.json')) {
+    foreach ($name in @('server.mjs','agents.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName

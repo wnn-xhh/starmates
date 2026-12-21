@@ -1,6 +1,6 @@
 import {icon} from './icons.js';
 import {short, sum, trend, donut, paintChip, palette, escapeText as esc} from './charts.js';
-import {officialPrice,referenceFX,convert,ecbPage,verifiedOn} from './pricing.js';
+import {officialPrice,referenceFX,convert,ecbPage,verifiedOn,setDownloadedPrices} from './pricing.js';
 const $ = s=>document.querySelector(s);
 document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
 let data, active, bins=[], mode='tokens', detail='models', tab='rate', sort='tokens', search='', loading=false;
@@ -175,15 +175,50 @@ function unitTable(tiers,native){
   return '<div class="table-scroll"><table><thead><tr><th>计费条件</th>'+priceColumns.map(([,label])=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
     tiers.map(t=>'<tr><td>'+esc(t.label)+'</td>'+priceColumns.map(([k])=>'<td>'+(t[k]==null?'—':money(t[k],native,true))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+let priceFilter='',checkingPrices=false,showSources=false,pricePoll;
+function priceTime(at){
+  return dateKey(new Date(at))+' '+time(at).slice(0,5);
+}
+function priceSyncPanel(){
+  const {sources,entries,updating,saveFailed}=data.prices;
+  const busy=updating||checkingPrices;
+  const updated=Math.max(0,...sources.map(s=>s.updated));
+  const failed=sources.filter(s=>s.failed).length;
+  const summary=busy?'正在检查官网定价…':failed?failed+' 个来源更新失败，已沿用可用价格':
+    updated?'最近更新 '+priceTime(updated):'正在使用内置价格';
+  const rows=sources.map(s=>{
+    const state=s.checking?'检查中':s.failed?(s.updated?'使用缓存':'使用内置价'):s.updated?'已同步':'待检查';
+    return '<div>'+officialLink(s)+'<span class="'+(s.failed?'sync-warning':'')+'">'+state+'</span>'+
+      '<span>'+s.count+' 个型号</span><time>'+(s.updated?priceTime(s.updated):'—')+'</time></div>';
+  }).join('');
+  return '<section class="panel price-sync"><div class="sync-top"><div><h2>官网自动更新</h2>'+
+    '<p role="status">'+summary+' · 每 24 小时检查一次</p></div>'+
+    '<button id="sync-prices" '+(busy?'disabled class="spinning"':'')+'>'+icon('refresh')+(busy?'更新中':'立即更新')+'</button></div>'+
+    (saveFailed?'<p class="sync-warning">本次更新仅在当前运行期间生效，无法保存价格缓存。</p>':'')+
+    '<details id="price-sources" '+(showSources?'open':'')+'><summary>'+sources.length+' 个官网来源 · '+entries.length+' 个型号及别名</summary>'+
+    '<div class="sync-grid">'+rows+'</div></details></section>';
+}
 function pricingPage(){
-  const rows=modelNames().map(name=>{
+  const local=modelNames();
+  const entries=data.prices.entries;
+  const names=priceFilter?entries.filter(e=>priceFilter==='all'||e.provider===priceFilter).map(e=>e.name):local;
+  const filters=[['','本机模型'],['all','官网目录'],...data.prices.sources.filter(s=>s.count).map(s=>[s.provider,s.provider])];
+  const options=filters.map(([value,label])=>'<option value="'+esc(value)+'" '+(value===priceFilter?'selected':'')+'>'+esc(label)+'</option>').join('');
+  const rows=names.map(name=>{
     const p=officialPrice(name),custom=Object.hasOwn(data.billing.rates,name);
     const tiers=p?.tiers.length?p.tiers:[{label:p?'渠道计费':'待核实'}];
-    return tiers.map((t,i)=>'<tr>'+(i?'':'<td rowspan="'+tiers.length+'"><strong>'+esc(name)+'</strong><small class="price-meta">'+(p?officialLink(p)+' · '+p.currency:'无已核实的公开单价')+'</small></td>')+
+    const source=data.prices.sources.find(s=>s.provider===p?.provider);
+    const origin=p?.refreshed?((source?.failed||p.refreshed!==source?.updated?'缓存 ':'官网 ')+dateKey(new Date(p.refreshed))):'内置 '+verifiedOn;
+    const action=local.includes(name)?'<button class="plain-link" data-price="'+esc(name)+'">'+(custom?'自定义生效':'费率设置')+'</button>':'—';
+    return tiers.map((t,i)=>'<tr>'+(i?'':'<td rowspan="'+tiers.length+'"><strong>'+esc(name)+'</strong><small class="price-meta">'+(p?officialLink(p)+' · '+p.currency+'<br>'+origin:'无已核实的公开单价')+'</small></td>')+
       '<td>'+esc(t.label)+'</td>'+priceColumns.map(([k])=>'<td>'+(t[k]==null?'—':money(t[k],p.currency,true))+'</td>').join('')+
-      (i?'':'<td rowspan="'+tiers.length+'" class="price-note">'+esc(p?.note||(p?'标准按量 API 定价。':'可补充自定义费率。'))+'</td><td rowspan="'+tiers.length+'"><button class="plain-link" data-price="'+esc(name)+'">'+(custom?'自定义生效':'费率设置')+'</button></td>')+'</tr>').join('');
+      (i?'':'<td rowspan="'+tiers.length+'" class="price-note">'+esc(p?.note||(p?'标准按量 API 定价。':'可补充自定义费率。'))+'</td><td rowspan="'+tiers.length+'">'+action+'</td>')+'</tr>').join('');
   }).join('');
-  return '<article class="panel"><div class="panel-heading">'+panelTitle('sliders','官网单价')+'<span class="muted">每百万 Token · '+currency+'</span></div><p class="pricing-intro">官网核对日期 '+verifiedOn+'。历史用量按这版单价估算，已保存的自定义费率优先。第三方工具的套餐和积分以工具账本为准。</p><div class="table-scroll"><table class="price-table"><thead><tr><th>模型 / 官方来源</th><th>计费条件</th>'+priceColumns.map(([,v])=>'<th>'+v+'</th>').join('')+'<th>适用说明</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></article>';
+  return priceSyncPanel()+'<article class="panel"><div class="panel-heading">'+panelTitle('sliders','官网单价')+
+    '<select id="price-filter" class="agent-filter" aria-label="查看定价目录">'+options+'</select></div>'+
+    '<p class="pricing-intro">每百万 Token · '+currency+'。历史用量按当前单价估算，自定义费率优先。</p>'+
+    '<div class="table-scroll"><table class="price-table"><thead><tr><th>模型 / 官方来源</th><th>计费条件</th>'+priceColumns.map(([,v])=>'<th>'+v+'</th>').join('')+'<th>适用说明</th><th></th></tr></thead><tbody>'+
+    (rows||'<tr><td colspan="8">暂无模型，可切换到官网目录查看。</td></tr>')+'</tbody></table></div></article>';
 }
 const chartResize=new ResizeObserver(entries=>{
   for(const {target,contentRect} of entries){
@@ -223,9 +258,35 @@ function render(){
 }
 async function reload(manual=false){
   if(loading)return;loading=true;$('#refresh').disabled=true;$('#refresh').classList.add('spinning');
-  try {const res=await fetch('/api/usage'+(manual?'?refresh=1':''));if(!res.ok)throw Error();data=await res.json();render();$('#status').textContent=data.sources.some(s=>s.errors||s.invalid)?'部分日志无法读取，可在数据源查看状态。':'';}
+  try {
+    const res=await fetch('/api/usage'+(manual?'?refresh=1':''));
+    if(!res.ok)throw Error();
+    data=await res.json();
+    data.prices??={entries:[],sources:[]};
+    setDownloadedPrices(data.prices.entries);
+    clearTimeout(pricePoll);
+    if(data.prices.updating)pricePoll=setTimeout(()=>reload(),3000);
+    render();
+    $('#status').textContent=data.sources.some(s=>s.errors||s.invalid)?'部分日志无法读取，可在数据源查看状态。':'';
+  }
   catch{$('#status').textContent='无法读取本机用量，请确认本地服务正在运行，再点击刷新。';if(!data)$('#content').innerHTML='';}
   finally{loading=false;$('#refresh').disabled=false;$('#refresh').classList.remove('spinning');}
+}
+async function refreshPrices(){
+  if(checkingPrices||data.prices.updating)return;
+  checkingPrices=true;
+  render();
+  try{
+    const result=await fetch('/api/prices/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if(!result.ok)throw Error();
+    checkingPrices=false;
+    await reload();
+  }catch{
+    $('#status').textContent='无法连接本机定价服务，请稍后重试。';
+  }finally{
+    checkingPrices=false;
+    if(route()==='pricing')render();
+  }
 }
 function formFields(model){
   const names=modelNames(),selected=model||active?.models[0]?.model||names[0];
@@ -267,6 +328,7 @@ document.addEventListener('click',e=>{
       .catch(()=>{b.disabled=false;$('#form-status').textContent='移除失败，请重试。';});
   }else if(b.id==='close-dialog')$('#billing-dialog').close();
   else if(b.id==='refresh')reload(true);
+  else if(b.id==='sync-prices')refreshPrices();
   else if(b.dataset.mode){mode=b.dataset.mode;render();}
   else if(b.dataset.detail){detail=b.dataset.detail;render();}
   else if(b.dataset.action==='billing'||b.dataset.price)billing(b.dataset.price);
@@ -274,7 +336,11 @@ document.addEventListener('click',e=>{
   else if(b.dataset.agent){agentFilter.value=b.dataset.agent;$('#range').value='all';detail='models';location.hash='overview';render();window.scrollTo(0,0);}
   else if(b.dataset.day){$('#range').value='custom';selectedDay.value=b.dataset.day;detail='models';if(route()!=='ledger')location.hash='overview';render();window.scrollTo(0,0);}
 });
+document.addEventListener('toggle',e=>{
+  if(e.target.id==='price-sources'&&e.target.isConnected)showSources=e.target.open;
+},true);
 document.addEventListener('change',e=>{
+  if(e.target.id==='price-filter'){priceFilter=e.target.value;render();}
   if(e.target.id==='range'||e.target===selectedDay||e.target===agentFilter)render();
   if(e.target.id==='price-model')formFields(e.target.value);
   if(e.target.id==='bill-date')$('#bill-value').value=data.billing.bills[e.target.value]??'';
