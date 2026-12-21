@@ -20,11 +20,15 @@ TokenScope 是一个本机 AI 用量看板。打开桌面软件或浏览器，�
 
 ## Windows 桌面版
 
-在 [Gitee 发行版](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v1.2.0) 下载 `TokenScope-Setup-1.2.0-windows-x64.exe`。将同一个安装包复制到各台 Windows 10/11 x64 电脑，双击安装，再从开始菜单打开 **TokenScope**。安装包内置运行时，按当前 Windows 用户安装。桌面窗口使用系统 WebView2；缺少该组件时会调用默认浏览器。关闭桌面窗口会同时停止本次启动的采集服务。
+在 [Gitee 发行版](https://gitee.com/LHao-XIA/tokenscope/releases) 下载最新的 `TokenScope-Setup-版本号-windows-x64.exe`。将同一个安装包复制到各台 Windows 10/11 x64 电脑，双击安装，再从开始菜单打开 **TokenScope**。安装包内置运行时，按当前 Windows 用户安装。桌面窗口使用系统 WebView2；缺少该组件时会调用默认浏览器。关闭桌面窗口会同时停止本次启动的采集服务。
 
-每台电脑独立读取当前用户的 Agent 日志。桌面版的自定义费率、账单保存在 `%LOCALAPPDATA%\TokenScope\data\billing.json`。从 Windows「已安装的应用」卸载程序会保留用户数据。更新版本前请先关闭 TokenScope。
+每台电脑独立读取当前用户的 Agent 日志。桌面版的自定义费率、账单保存在 `%LOCALAPPDATA%\TokenScope\data\billing.json`。从 Windows「已安装的应用」卸载程序会保留用户数据。
+
+从 v1.3.0 起，桌面版每次启动都会在后台检查 Gitee 最新正式发行版。发现可用更新时，窗口会显示版本号和更新说明。选择 **立即更新** 后，软件会下载并核对签名、版本号和 SHA-256，随后自动退出、安装并重新打开。选择 **稍后再说** 或取消下载可继续使用当前版本。断网时照常打开。v1.2.0 及更早的版本需要先手动安装一次新版。
 
 在 Windows x64 上运行 `npm run package:windows` 可重建安装包。构建脚本校验固定版本的 Node.js、WebView2 SDK 和 NSIS 压缩包，输出安装文件和 SHA-256 校验文件。
+
+发行时以 `package.json` 的版本号创建 `v主版本.次版本.补丁版本` 正式版。发布机通过当前 Windows 用户的 DPAPI 读取 `%LOCALAPPDATA%\TokenScope.Release\signing-key.dpapi`，对完整校验文件签名。需要同时上传同名的 `.exe`、`.exe.sha256` 和 `.exe.sha256.sig` 三个附件。客户端用内置的 `desktop/update-key.xml` 公钥验证签名。本地无私钥时仍可构建手动安装包。
 
 ## 源码启动
 
@@ -32,7 +36,7 @@ TokenScope 是一个本机 AI 用量看板。打开桌面软件或浏览器，�
 
 ## 模型与定价
 
-从 v1.2.0 起，TokenScope 在启动时检查价格缓存，运行期间每 24 小时自动向厂商官网查询一次。打开 **模型定价 → 立即更新** 可以随时检查。展开“官网来源”可查看每家厂商最后成功同步的时间。右侧下拉框可在“本机模型”“官网目录”和各厂商之间切换。
+从 v1.2.0 起，TokenScope 在启动时检查价格缓存，运行期间每 24 小时自动向厂商官网查询一次。打开 **模型定价 → 立即更新** 可以随时检查。展开“官网来源”可查看每家厂商最后成功同步的时间。定价页默认显示全部模型，可以搜索型号或厂商，例如输入 `Gemini`，也可直接选择 **Google · Gemini**。用量总览仅统计本机记录中实际出现的调用。
 
 目前接入 OpenAI、Anthropic、Google、DeepSeek、xAI、MiniMax、智谱 Z.AI、阶跃星辰、Kimi、腾讯云和阿里云百炼的公开定价页。软件只请求固定的官方文档地址，用量记录、模型使用清单和账单都留在本机。支持的定价表新增型号或调整单价后，程序会自动识别并按新价格重新估算已有用量。手动设置的费率始终优先。
 

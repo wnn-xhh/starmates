@@ -1,6 +1,6 @@
 import {icon} from './icons.js';
 import {short, sum, trend, donut, paintChip, palette, escapeText as esc} from './charts.js';
-import {officialPrice,referenceFX,convert,ecbPage,verifiedOn,setDownloadedPrices} from './pricing.js';
+import {officialPrice,referenceFX,convert,ecbPage,verifiedOn,setDownloadedPrices,catalogNames} from './pricing.js';
 const $ = s=>document.querySelector(s);
 document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
 let data, active, bins=[], mode='tokens', detail='models', tab='rate', sort='tokens', search='', loading=false;
@@ -175,7 +175,7 @@ function unitTable(tiers,native){
   return '<div class="table-scroll"><table><thead><tr><th>计费条件</th>'+priceColumns.map(([,label])=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
     tiers.map(t=>'<tr><td>'+esc(t.label)+'</td>'+priceColumns.map(([k])=>'<td>'+(t[k]==null?'—':money(t[k],native,true))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
-let priceFilter='',checkingPrices=false,showSources=false,pricePoll;
+let priceFilter='all',priceQuery='',checkingPrices=false,showSources=false,pricePoll;
 function priceTime(at){
   return dateKey(new Date(at))+' '+time(at).slice(0,5);
 }
@@ -198,13 +198,18 @@ function priceSyncPanel(){
     '<details id="price-sources" '+(showSources?'open':'')+'><summary>'+sources.length+' 个官网来源 · '+entries.length+' 个型号及别名</summary>'+
     '<div class="sync-grid">'+rows+'</div></details></section>';
 }
-function pricingPage(){
+function priceRows(){
   const local=modelNames();
-  const entries=data.prices.entries;
-  const names=priceFilter?entries.filter(e=>priceFilter==='all'||e.provider===priceFilter).map(e=>e.name):local;
-  const filters=[['','本机模型'],['all','官网目录'],...data.prices.sources.filter(s=>s.count).map(s=>[s.provider,s.provider])];
-  const options=filters.map(([value,label])=>'<option value="'+esc(value)+'" '+(value===priceFilter?'selected':'')+'>'+esc(label)+'</option>').join('');
+  const names=[...local];
+  const seen=new Set(local.map(name=>name.toLowerCase()));
+  if(priceFilter!=='local'){
+    for(const name of catalogNames().sort())if(!seen.has(name.toLowerCase()))names.push(name);
+  }
+  const query=priceQuery.trim().toLowerCase().replace(/\s+/g,'-');
   const rows=names.map(name=>{
+    const provider=officialPrice(name)?.provider||'';
+    if(priceFilter!=='all'&&priceFilter!=='local'&&provider!==priceFilter)return '';
+    if(!name.toLowerCase().replace(/\s+/g,'-').includes(query)&&!provider.toLowerCase().includes(query))return '';
     const p=officialPrice(name),custom=Object.hasOwn(data.billing.rates,name);
     const tiers=p?.tiers.length?p.tiers:[{label:p?'渠道计费':'待核实'}];
     const source=data.prices.sources.find(s=>s.provider===p?.provider);
@@ -214,11 +219,17 @@ function pricingPage(){
       '<td>'+esc(t.label)+'</td>'+priceColumns.map(([k])=>'<td>'+(t[k]==null?'—':money(t[k],p.currency,true))+'</td>').join('')+
       (i?'':'<td rowspan="'+tiers.length+'" class="price-note">'+esc(p?.note||(p?'标准按量 API 定价。':'可补充自定义费率。'))+'</td><td rowspan="'+tiers.length+'">'+action+'</td>')+'</tr>').join('');
   }).join('');
-  return priceSyncPanel()+'<article class="panel"><div class="panel-heading">'+panelTitle('sliders','官网单价')+
-    '<select id="price-filter" class="agent-filter" aria-label="查看定价目录">'+options+'</select></div>'+
+  return rows||'<tr><td colspan="8">当前条件下没有匹配的模型。</td></tr>';
+}
+function pricingPage(){
+  const filters=[['all','全部模型'],['local','本机模型'],...data.prices.sources.map(s=>[s.provider,s.provider==='Google'?'Google · Gemini':s.provider])];
+  const options=filters.map(([value,label])=>'<option value="'+esc(value)+'" '+(value===priceFilter?'selected':'')+'>'+esc(label)+'</option>').join('');
+  return priceSyncPanel()+'<article class="panel"><div class="panel-heading">'+panelTitle('sliders','官网单价')+'</div>'+
+    '<div class="filters"><label>'+icon('search')+'<input id="price-search" type="search" placeholder="搜索模型或厂商" aria-label="搜索模型或厂商" value="'+esc(priceQuery)+'"></label>'+
+    '<select id="price-filter" aria-label="查看定价目录">'+options+'</select></div>'+
     '<p class="pricing-intro">每百万 Token · '+currency+'。历史用量按当前单价估算，自定义费率优先。</p>'+
     '<div class="table-scroll"><table class="price-table"><thead><tr><th>模型 / 官方来源</th><th>计费条件</th>'+priceColumns.map(([,v])=>'<th>'+v+'</th>').join('')+'<th>适用说明</th><th></th></tr></thead><tbody>'+
-    (rows||'<tr><td colspan="8">暂无模型，可切换到官网目录查看。</td></tr>')+'</tbody></table></div></article>';
+    priceRows()+'</tbody></table></div></article>';
 }
 const chartResize=new ResizeObserver(entries=>{
   for(const {target,contentRect} of entries){
@@ -340,13 +351,15 @@ document.addEventListener('toggle',e=>{
   if(e.target.id==='price-sources'&&e.target.isConnected)showSources=e.target.open;
 },true);
 document.addEventListener('change',e=>{
-  if(e.target.id==='price-filter'){priceFilter=e.target.value;render();}
+  if(e.target.id==='price-filter'){priceFilter=e.target.value;priceQuery='';render();}
   if(e.target.id==='range'||e.target===selectedDay||e.target===agentFilter)render();
   if(e.target.id==='price-model')formFields(e.target.value);
   if(e.target.id==='bill-date')$('#bill-value').value=data.billing.bills[e.target.value]??'';
   if(e.target.id==='sort'){sort=e.target.value;render();}
 });
-document.addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;$('#table-area').innerHTML=modelTable(active,true);}});
+document.addEventListener('input',e=>{
+  if(e.target.id==='price-search'){priceQuery=e.target.value;$('.price-table tbody').innerHTML=priceRows();}
+  if(e.target.id==='search'){search=e.target.value;$('#table-area').innerHTML=modelTable(active,true);}});
 function showTip(plot,i){
   const b=bins[i],tip=plot.querySelector('.tip');if(!b||!tip)return;
   plot.dataset.index=i;tip.hidden=false;
@@ -361,4 +374,4 @@ window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);});
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && $('#range').value==='today' && today!==dateKey(new Date()))reload();
 });
-render();reload();setInterval(()=>{if(!document.hidden&&!$('#billing-dialog').open&&!$('#search')?.matches(':focus'))reload();},60000);
+render();reload();setInterval(()=>{if(!document.hidden&&!$('#billing-dialog').open&&!document.querySelector('#search:focus,#price-search:focus'))reload();},60000);

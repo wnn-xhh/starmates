@@ -63,8 +63,17 @@ try {
     }
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $icon = Join-Path $PSScriptRoot 'TokenScope.ico'
-    & $csc /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 "/win32icon:$icon" "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\TokenScope.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\TokenScope.cs"
+    $versionSource = Join-Path $work 'Version.cs'
+    [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyVersion("{0}.0")][assembly: System.Reflection.AssemblyFileVersion("{0}.0")]' -f $version))
+    $common = @('/nologo','/codepage:65001','/optimize+','/target:winexe','/platform:x64',"/win32icon:$icon",
+        "/resource:$PSScriptRoot\update-key.xml,update-key.xml",'/r:System.Windows.Forms.dll')
+    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\TokenScope.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\TokenScope.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Desktop launcher compilation failed.' }
+    $manifest = Join-Path $work 'installed-files.txt'
+    $files = @(Get-ChildItem -LiteralPath $payload -File -Recurse | ForEach-Object { $_.FullName.Substring($payload.Length+1) })
+    [IO.File]::WriteAllLines($manifest, [string[]]($files + @('Uninstall.exe','TokenScope.Update.exe')))
+    & $csc @common "/resource:$manifest,installed-files.txt" "/out:$payload\TokenScope.Update.exe" "$PSScriptRoot\InstallUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" $versionSource
+    if ($LASTEXITCODE -ne 0) { throw 'Update helper compilation failed.' }
     $cleanup = Join-Path $work 'uninstall-files.nsh'
     $lines = @(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {
         'Delete "$INSTDIR\' + $_.FullName.Substring($payload.Length+1) + '"'
@@ -82,6 +91,22 @@ try {
     Copy-Item -LiteralPath $output -Destination $release -Force
     $digest = (Get-Digest $release).ToLowerInvariant()
     [IO.File]::WriteAllText("$release.sha256", "$digest  $name" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    $signingKey = Join-Path $env:LOCALAPPDATA 'TokenScope.Release\signing-key.dpapi'
+    if (Test-Path -LiteralPath $signingKey) {
+        Add-Type -AssemblyName System.Security
+        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider ([Security.Cryptography.CspParameters]::new(24))
+        $rsa.PersistKeyInCsp = $false
+        try {
+            $rsa.ImportCspBlob([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($signingKey), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))
+            if ($rsa.ToXmlString($false) -cne [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'update-key.xml')).Trim()) {
+                throw 'The signing key does not match the public update key.'
+            }
+            $signature = $rsa.SignData([IO.File]::ReadAllBytes("$release.sha256"), 'SHA256')
+            [IO.File]::WriteAllBytes("$release.sha256.sig", $signature)
+        } finally { $rsa.Dispose() }
+    } else {
+        Write-Warning 'Local build only. No release signing key is available for automatic updates.'
+    }
     Write-Output "Installer: $release"
     Write-Output "SHA-256: $digest"
 } finally {

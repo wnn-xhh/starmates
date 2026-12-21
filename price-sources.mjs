@@ -36,7 +36,7 @@ function* tables(html){
     const rows=[];
     for(const row of table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){
       const cells=Array.from(row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi),match=>
-        match[1].replace(/<[^>]*>/g,' ').replace(/&(?:nbsp|#160);/g,' ').replace(/\s+/g,' ').trim());
+        match[1].replace(/<\/?[a-z][^>]*>/gi,' ').replace(/&(?:nbsp|#160);/g,' ').replace(/\s+/g,' ').trim());
       rows.push(cells);
     }
     if(rows.length)yield rows;
@@ -134,9 +134,23 @@ function gemini(text){
     const name=section.match(/^Gemini .+?\{#(gemini-[\w.-]+)\}/)?.[1];
     if(!name||/live|image|audio|transcribe|tts|robot|omni/.test(name))continue;
     const [header,input,output,read]=firstTable(section.split(/\nStandard\s*\n/)[1]??'');
-    if(!header?.[2]?.includes('per 1M tokens in USD')||input?.[0]!=='Input price'||
+    if(!header?.[2]?.includes('per 1M tokens in USD')||!input?.[0]?.startsWith('Input price')||
        !output?.[0]?.startsWith('Output price')||read?.[0]!=='Context caching price')continue;
     const rates=[input[2],read[2],output[2]];
+    const bands=rates.map(v=>v?.match(/^(\$[\d.]+), prompts <= (\d+)k tokens (\$[\d.]+), prompts > \2k\b/));
+    if(bands.every(m=>m&&m[2]===bands[0][2])){
+      const k=bands[0][2];
+      entries.push({name,limit:Number(k)*1000,tiers:[
+        tier('≤ '+k+'K',bands[0][1],bands[1][1],null,bands[2][1]),
+        tier('> '+k+'K',bands[0][3],bands[1][3],null,bands[2][3])
+      ]});
+      continue;
+    }
+    const textPrice=v=>v?.match(/^(\$[\d.]+) \(text \/ image \/ video\)/)?.[1];
+    if(textPrice(input[2])&&textPrice(read[2])){
+      entries.push(single(name,textPrice(input[2]),textPrice(read[2]),output[2],null,'按文本、图片及视频输入估算，音频另计。'));
+      continue;
+    }
     const promo=rates.map(value=>value?.match(/^(\$[\d.]+) through December 31, 2026\. (\$[\d.]+) starting January 1, 2027\./));
     if(promo.every(Boolean)){
       entries.push({name,priceChange:Date.UTC(2027,0,1),tiers:[

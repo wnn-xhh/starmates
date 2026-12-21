@@ -14,6 +14,9 @@ const minimax='https://platform.minimax.io/docs/pricing/overview';
 const zhipu='https://docs.z.ai/guides/overview/pricing';
 const tencent='https://cloud.tencent.com/document/product/1823/130055/';
 const catalog=new Map();
+export function catalogNames(){
+  return [...new Set([...catalog.keys(),...downloaded.keys()])];
+}
 function key(name){
   return name.toLowerCase().trim()
     .replace(/^(?:openai|anthropic|google|models|deepseek|minimax|zai|xai|stepfun|moonshotai|moonshot|qwen)\//,'')
@@ -108,7 +111,8 @@ put(['hy4'],'腾讯云','CNY',tencent,[
 put(['hy4-flash'],'腾讯云','CNY',tencent,[tier('在线推理',.5,.02,.5,2)]);
 put(['hy4-preview'],'腾讯云','CNY',tencent,[tier('在线推理',6,.3,6,18)]);
 for(const [name,input,read,output] of [
-  ['gemini-4-carbon',4,.2,20],['gemini-4-neon',3,.15,15],['gemini-helium',1.5,.075,7.5]
+  ['gemini-4-carbon',4,.2,20],['gemini-4-neon',3,.15,15],['gemini-helium',1.5,.075,7.5],
+  ['gemini-4-hydrogen',1.5,.075,7.5],['gemini-3.5-flash-lite',.3,.03,2.5]
 ]){
   put([name],'Google','USD','https://aistudio.google.com/docs/pricing#'+name,[
     tier('标准',input,read,null,output)

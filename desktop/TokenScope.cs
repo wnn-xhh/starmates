@@ -13,8 +13,6 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("TokenScope")]
 [assembly: AssemblyDescription("本机 AI 用量与费用看板")]
 [assembly: AssemblyProduct("TokenScope")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
 
 internal static class Program
 {
@@ -27,6 +25,12 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        Mutex update;
+        if (Mutex.TryOpenExisting(UpdatePackage.UpdateMutex, out update))
+        {
+            update.Dispose();
+            return;
+        }
         bool first;
         using (var guard = new Mutex(true, @"Local\TokenScope.Desktop.492F2216", out first))
         {
@@ -66,7 +70,11 @@ internal sealed class DashboardWindow : Form
         status.TextAlign = ContentAlignment.MiddleCenter;
         status.Text = "正在启动本机用量看板…";
         Controls.Add(status);
-        Shown += async delegate { await StartDashboard(); };
+        Shown += async delegate
+        {
+            await StartDashboard();
+            if (ready && !closing) await DesktopUpdate.Check(this, userData);
+        };
         FormClosing += delegate { closing = true; StopService(); };
     }
 
