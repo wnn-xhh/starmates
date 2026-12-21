@@ -6,6 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {zstdDecompressSync} from 'node:zlib';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {antigravity} from './antigravity.mjs';
 
 const run=promisify(execFile);
 const n=v=>Number.isFinite(v)&&v>=0?v:0;
@@ -180,7 +181,10 @@ async function catalog(home,roaming,local,apps){
     ['Cline',[h('.cline'),a('Code/User/globalStorage/saoudrizwan.claude-dev')]],
     ['Roo Code',[a('Code/User/globalStorage/rooveterinaryinc.roo-cline')]],
     ['Kilo Code',[h('.kilocode'),a('Code/User/globalStorage/kilocode.kilo-code')]],
-    ['Continue',[h('.continue')]],['Kiro',[h('.kiro'),a('Kiro')]],['Antigravity',[a('Antigravity'),h('.gemini/antigravity')]],
+    ['Continue',[h('.continue')]],['Kiro',[h('.kiro'),a('Kiro')]],
+    ['Antigravity',[a('Antigravity'),h('.gemini/antigravity'),h('.gemini/antigravity-ide')],['.gemini/antigravity*/conversations · steps'],
+      ['antigravity','antigravity-ide'].map(dir=>loose(h('.gemini/'+dir+'/conversations'),/\.db$/i,
+        file=>sqlite(file,db=>antigravity(db,path.basename(file),record))))],
     ['OpenClaw',[h('.openclaw')]],['Aider',[h('.aider.conf.yml'),h('.aider')]],['Goose',[h('.config/goose')]],
     ['Factory Droid',[h('.factory')]],['Amp',[h('.config/amp')]],['Hermes Agent',[h('.hermes')]],
     ['Docker Agent (cagent)',[h('.config/cagent')]]
@@ -215,6 +219,7 @@ export async function scanAgents(options={}){
           let cached=memo.get(key);
           if(cached?.stamp!==stamp){cached={stamp,rows:await r.parse(f)};memo.set(key,cached);}
           for(const row of cached.rows){
+            if(row.invalid){source.invalid=(source.invalid||0)+1;continue;}
             if(row.activity){
               const id=row.activity+':'+row.id;
               if(!activityIds.has(id)){activityIds.add(id);source.activities[row.activity]=(source.activities[row.activity]||0)+1;}

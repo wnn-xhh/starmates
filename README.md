@@ -56,6 +56,8 @@ TokenScope 是一个本机 AI 用量看板。打开桌面软件或浏览器，�
 - Claude Code 扫描 `CLAUDE_CONFIG_DIR` 下的 `projects`，默认目录为 `~/.claude`。同一消息的重复用量记录按消息 ID 合并。
 - 数据源页根据已知工具目录、Windows 安装登记、PATH 和编辑器扩展发现本机工具。点击“查看用量”可查看一个工具的全部历史，再切换日期。配置目录可能在卸载后保留。
 - WorkBuddy、Grok Agent、Gemini CLI 读取结构化日志。DeepSeek Harness 读取压缩会话，Cherry Studio、MiniMax Agent、OpenCode 和 ZCode 读取本地 SQLite。MiniMax Agent 和 OpenCode 的共享调用按引擎消息 ID 去重。Cursor 检查会话及具有时间戳的消息用量。
+- Antigravity 从 `~/.gemini/antigravity/conversations/*.db` 和 `~/.gemini/antigravity-ide/conversations/*.db` 只读采集会话步骤的时间和用量，用生成记录匹配模型名。按消息 ID 去重，缓存读取与普通输入分开统计，输出已包含推理。仅统计本机保留且有用量字段的记录，费用按模型 API 单价估算，无法据此推算订阅实付或剩余额度。
+- 在“用量总览”或“模型明细”选择 Antigravity 等工具。如果当天没有记录，可点击提示跳到最近一次使用的日期，或选择“全部历史”查看各模型累计用量。
 - 缺少用量字段时，数据源页会列出可验证的活动，例如 TRAE 会话摘要、Qoder 的会话启动日志、ZCode 的失败请求。只有安装或配置痕迹的工具显示“已发现”。
 - “费用明细”汇总各工具原始日志和数据库里的金额，积分单列，实付金额由用户按日登记。
 - “模型定价”列出官网链接、核价日期、原始计价币种及适用条件。内置快照核对于 2026-12-21。长上下文按单次请求判断，DeepSeek 国内价格按北京时间及 2026、2027 年节假日分档。缓存保留时长不可知时使用短时写入价。图像输入拆分或渠道价格无法确认时显示待核实。

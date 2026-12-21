@@ -262,6 +262,13 @@ function render(){
     const note='按本机工具原始用量与所选费率估算。来源费用取自工具自身的日志或数据库，实付金额按账单日登记。';
     $('#content').innerHTML='<p class="ledger-note">'+note+'</p>'+expenseSummary(active)+details(active,true);
   }else $('#content').innerHTML=page==='pricing'?pricingPage():page==='sources'?sources():page==='models'?details(active,true):kpis(active)+graphs(active)+details(active,false);
+  if((page==='overview'||page==='models')&&agentFilter.value&&!active.models.length){
+    const last=currentRecords().findLast(r=>matchesAgent(r,agentFilter.value)&&sum(r)>0);
+    if(last){
+      const day=dateKey(new Date(last.at));
+      $('#content').insertAdjacentHTML('afterbegin','<p class="ledger-note">'+esc(agentFilter.value)+' 在所选时段没有用量记录。<button class="plain-link" data-day="'+day+'">查看最近有用量的日期（'+day+'）</button></p>');
+    }
+  }
   if($('.chart-body'))chartResize.observe($('.chart-body'));
   $('#content').setAttribute('aria-busy','false');paintChip($('#chip-art'));
   if($('#sort'))$('#sort').value=sort;
