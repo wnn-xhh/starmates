@@ -10,11 +10,30 @@
 
 双击下载的安装包，按提示安装。最后勾选「打开 StarMates」，点击「完成」即可启动。
 
+## 安装角色素材包
+
+主程序自带简版形象。想看到截图里的 DeepSeek 立绘，下载 **A 包**即可。两个包可以单独安装，装齐后共有 11 位伙伴的立绘、Q 版形象、走路和待机动作，以及 99 组专属动作。
+
+| 下载 | 包含角色 |
+| --- | --- |
+| [素材包 A（ZIP，约 78 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Characters-2.0.1-A.zip) | DeepSeek、GPT、Claude、Gemini、Qwen |
+| [素材包 B（ZIP，约 86 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Characters-2.0.1-B.zip) | Grok、Kimi、GLM、MiniMax、豆包、实习生 |
+
+1. 先安装并启动一次 StarMates。在 Windows 右下角的系统托盘中右键点击伴工室图标，选择「退出伴工室」。
+2. 右键点击下载的 ZIP，选择「全部解压」。如果下载了两个包，请分别解压。
+3. 按 **Win + R**，输入 `%LOCALAPPDATA%\StarMates` 并回车。如果已有自定义角色，请先将原来的 `characters` 文件夹备份到别处。
+4. 把解压出来的整个 `characters` 文件夹复制到刚打开的目录中。安装两包时，依次复制到同一目录，提示合并文件夹时选择「是」。
+5. 从开始菜单重新打开 StarMates。在「成员图鉴」切换「立绘」和「Q 版」，或回到「我的工位」点击「和她互动」查看动作。
+
+**仍然显示简版形象？** 按 **Win + R**，输入 `%LOCALAPPDATA%\StarMates\characters` 并回车。打开 A 包的 `deepseek` 或 B 包的 `grok` 文件夹，应能看到 `manifest.json`、`portrait.png` 和 `avatar.png`。如果找不到，请检查是否多套了一层解压目录或 `characters`。
+
+源码版请把 `characters` 复制到项目的 `.local` 目录，重启服务并刷新页面。素材仅供非商业使用，请保留[美术署名与来源](CREDITS.md)。
+
 ## 原画与角色设计致谢
 
 感谢 [ZipZipPipe](https://www.pixiv.net/users/18604994) 创作的 [AI 娘系列](https://www.pixiv.net/artworks/148186519)。DeepSeek 鲸鱼娘的原设作者是 [上善无形（上善）](https://www.bilibili.com/opus/1231977657712771073)，[ZipZipPipe](https://t.bilibili.com/1231980045693616162) 在此基础上创作了 DeepSeek 女仆鲸鱼娘。
 
-本地角色包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。下方截图展示了部分改绘效果，社区原画和角色包均未随源码或安装包分发。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
+角色素材包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。改绘素材作为 [Gitee 发行版](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v2.0.1)的独立附件提供，不含社区原画。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
 
 StarMates 在本机统计 AI 用量。打开桌面软件或浏览器，就能按天、按工具、按模型查看 Token 消耗、缓存命中率和预估费用，支持人民币和美元。采集服务只监听本机，无需填写 API Key。
 
@@ -26,7 +45,7 @@ StarMates 在本机统计 AI 用量。打开桌面软件或浏览器，就能按
 
 ## 界面截图
 
-以下用量和费用均为模拟数据。截图展示了安装[本地角色包](docs/deskmates.md#可选的本地角色包)后的效果，默认安装使用内置简版形象。
+以下用量和费用均为模拟数据。截图展示了[安装角色素材包](#安装角色素材包)后的效果。
 
 ![我的工位，展示 DeepSeek 人物立绘、近 7 天的小记、用量趋势和伙伴排行](docs/screenshots/overview.png)
 
