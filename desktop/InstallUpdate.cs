@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 internal static class InstallUpdate
 {
-    private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TokenScope";
+    private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\StarMates";
 
     private static void CopyFiles(string source, string destination)
     {
@@ -40,7 +40,7 @@ internal static class InstallUpdate
                 {
                     process.WaitForExit();
                     if (process.ExitCode != 0 || (string)registration.GetValue("DisplayVersion") != version ||
-                        FileVersionInfo.GetVersionInfo(Path.Combine(folder, "TokenScope.exe")).FileVersion != version + ".0")
+                        FileVersionInfo.GetVersionInfo(Path.Combine(folder, "StarMates.exe")).FileVersion != version + ".0")
                         throw new IOException("安装程序未完成更新。");
                 }
             }
@@ -74,7 +74,7 @@ internal static class InstallUpdate
                 try
                 {
                     using (var parent = Process.GetProcessById(pid))
-                        if (!parent.WaitForExit(30000)) throw new IOException("请先关闭 TokenScope 后重试。");
+                        if (!parent.WaitForExit(30000)) throw new IOException("请先关闭 StarMates 后重试。");
                 }
                 catch (ArgumentException) { /* The dashboard already exited. */ }
                 folder = (string)registration.GetValue("InstallLocation");
@@ -83,19 +83,19 @@ internal static class InstallUpdate
         }
         catch (Exception error)
         {
-            MessageBox.Show("更新未能完成，请稍后重试。\n" + error.Message, "TokenScope 更新",
+            MessageBox.Show("更新未能完成，请稍后重试。\n" + error.Message, "StarMates 更新",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         if (String.IsNullOrEmpty(folder)) return;
         try
         {
-            Process.Start(new ProcessStartInfo(Path.Combine(folder, "TokenScope.exe")) {
+            Process.Start(new ProcessStartInfo(Path.Combine(folder, "StarMates.exe")) {
                 UseShellExecute = false, WorkingDirectory = folder
             });
         }
         catch (Exception)
         {
-            MessageBox.Show("请从开始菜单重新打开 TokenScope。", "TokenScope 更新");
+            MessageBox.Show("请从开始菜单重新打开 StarMates。", "StarMates 更新");
         }
     }
 }

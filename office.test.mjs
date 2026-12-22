@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {setTimeout as delay} from 'node:timers/promises';
+import {Office,preview,scenarios,preferences} from './state-engine.mjs';
+import {decode,watchActivity} from './watcher.mjs';
+import {family,leaderboard,dayKey,members,profiles} from './public/members.js';
+import {reactions,createPicker} from './public/reactions.js';
+import {motionAsset} from './office-service.mjs';
+
+test('profile reactions pair lines to clips and exhaust each character’s deck before repeating',()=>{
+  assert.deepEqual(Object.keys(reactions).sort(),Object.keys(members).sort());
+  const pick=createPicker(),last=new Map();
+  for(let round=0;round<4;round++){
+    const seen=new Map(Object.keys(members).map(id=>[id,new Set()]));
+    for(let i=0;i<9;i++)for(const [id,clips] of seen){
+      const {clip,line,title}=pick(id);
+      assert.match(clip,/^0[1-9]$/);
+      assert.notEqual(last.get(id),clip);
+      assert.ok(!clips.has(clip)&&line&&title);
+      assert.deepEqual(reactions[id][Number(clip)-1],[title,line]);
+      last.set(id,clip);
+      clips.add(clip);
+    }
+  }
+});
+
+test('gallery only serves numbered motion frames and validated playback timings',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'gallery-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const dir=path.join(root,'gpt');
+  await fs.mkdir(path.join(dir,'motion','01'),{recursive:true});
+  const get=params=>motionAsset(root,new URLSearchParams({id:'gpt',clip:'01',...params}));
+  const write=clip=>fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify({id:'gpt',clips:{emote01:clip}}));
+  const clip={frames:['motion/01/1.png','motion/01/2.png'],ms:[120,90]};
+  await write(clip);
+  await fs.writeFile(path.join(dir,clip.frames[0]),'frame');
+  assert.deepEqual(await get(),{frames:['1','2'],ms:clip.ms});
+  assert.equal((await get({frame:'1'})).toString(),'frame');
+  for(const params of [{id:'..'},{id:'constructor'},{frame:'0'},{frame:'../1'},{clip:'10'},{frame:'2'}]){
+    assert.equal(await get(params),undefined);
+  }
+  for(const invalid of [{ms:[0,0]},{ms:[100]},{frames:['motion/01/1.png','../2.png']}]){
+    await write({...clip,...invalid});
+    assert.equal(await get(),undefined);
+  }
+});
+
+test('every companion has lore and a model guide, with a separate explanation for the intern',()=>{
+  assert.deepEqual(Object.keys(profiles).sort(),Object.keys(members).sort());
+  for(const [id,p] of Object.entries(profiles)){
+    for(const field of ['title','greeting','story','habit','maker','model','example']){
+      assert.ok(p[field]?.trim(),id+' missing '+field);
+    }
+    assert.ok(p.traits.length>0);
+    if(id==='intern')assert.equal(p.url,undefined);
+    else assert.equal(new URL(p.url).protocol,'https:');
+  }
+});
+
+const base=+new Date(2026,5,1,10);
+const start=(key,model=key)=>({kind:'start',key,model});
+const end=key=>({kind:'done',key});
+test('map model families without confusing tool names or missing price coverage',()=>{
+  assert.deepEqual(['openai/o3','gpt-6','anthropic/claude-opus','gemini-4','grok-3','qwen3','kimi-k2','GLM-5','abab6','seed-2','DeepSeek-v4','step-5'].map(n=>family(n)),
+    ['gpt','gpt','claude','gemini','grok','qwen','kimi','glm','minimax','doubao','deepseek','intern']);
+  const {mapping}=preferences({mapping:{'Lab-01':'gpt'}});
+  assert.equal(family('lab-01',mapping),'gpt');
+  for(const change of [{enabled:'false'},{area:'delete'},{idlePetCount:9},{mapping:{x:'constructor'}},{__bogus:4}])
+    assert.throws(()=>preferences(change));
+});
+test('Codex counts one task across responses, ignores late accounting after completion',()=>{
+  const o=new Office(),state={};
+  const send=(type,payload,offset)=>{
+    const event=decode({type,payload},'Codex',state);
+    if(event)o.event({...event,key:'thread'},base+offset);
+  };
+  send('event_msg',{type:'task_started',turn_id:'task'},0);
+  send('turn_context',{model:'gpt-6.3'},10);
+  for(let i=1;i<=5;i++)send('token_usage_record',{model:'gpt-6.3'},1000*i);
+  const [pet]=o.snapshot(base+6000).pets;
+  assert.equal(pet.count,1);assert.equal(pet.id,'gpt');assert.equal(pet.status,'work');
+  send('event_msg',{type:'task_complete',turn_id:'task'},7000);
+  send('event_msg',{type:'token_count'},7500);
+  assert.equal(o.snapshot(base+8000).pets[0].action,'done');
+  assert.equal(o.tasks.size,0);
+});
+test('Claude tool results continue the task and only an end turn closes it',()=>{
+  const o=new Office(),state={};
+  const events=[{type:'user',message:{content:'do not forward this'}},
+    {type:'assistant',message:{model:'claude-opus',stop_reason:'tool_use'}},
+    {type:'user',message:{content:[{type:'tool_result'}]}},
+    {type:'assistant',message:{model:'claude-opus',stop_reason:'end_turn'}}];
+  events.forEach((msg,i)=>{
+    o.event({...decode(msg,'Claude Code',state),key:'private-session'},base+i*100);
+    assert.equal(o.tasks.size,i===3?0:1);
+  });
+  const result=o.snapshot(base+500);
+  assert.equal(result.pets[0].id,'claude');
+  assert.equal(result.pets[0].action,'done');
+  assert.doesNotMatch(JSON.stringify(result),/forward|private-session/);
+});
+test('no phantom concurrency for serial work, and delayed end does not close newer turn',()=>{
+  const o=new Office();
+  o.event(start('one','gpt'),base);
+  o.event(end('one'),base+1000);
+  o.event({...start('two','gpt'),turn:'b'},base+1200);
+  o.event({...end('two'),turn:'a'},base+1300);
+  assert.equal(o.count('gpt'),1);
+  o.event(start('three','o3'),base+2000);
+  assert.equal(o.snapshot(base+2500).pets[0].count,2);
+  o.event(end('three'),base+3000);
+  assert.equal(o.count('gpt'),1);
+  assert.notEqual(o.snapshot(base+3100).pets[0].action,'busy');
+});
+test('wait and timeout never celebrate or count offline time',()=>{
+  const o=new Office();
+  o.event(start('gpt'),base);
+  assert.equal(o.snapshot(base+15000).pets[0].status,'wait');
+  assert.equal(o.snapshot(base+40000).pets[0].status,'idle');
+  assert.equal(o.finish,null);
+  assert.equal(o.stats[dayKey(base)].gpt,15000);
+  o.event(start('gpt'),base+50000);
+  assert.equal(o.snapshot(base+600000).pets[0].status,'idle');
+  assert.equal(o.stats[dayKey(base)].gpt,15000);
+});
+test('merged active intervals split at local midnight',()=>{
+  const o=new Office(), midnight=+new Date(2026,6,1);
+  o.event(start('gpt'),midnight-4000);
+  o.event(start('another','gpt'),midnight-1000);
+  o.event(end('gpt'),midnight+1000);
+  o.event(end('another'),midnight+5000);
+  assert.deepEqual(o.stats,{'2026-06-30':{gpt:4000},'2026-07-01':{gpt:5000}});
+});
+test('handoff only starts for sequential work, from left to right, with cooldown',()=>{
+  const o=new Office();
+  o.event(start('gpt'),base);o.event(end('gpt'),base+100);
+  o.event(start('claude'),base+1000);
+  assert.deepEqual(o.snapshot(base+1001).pets.map(p=>p.action),['handoff','receive']);
+  o.event(end('claude'),base+2000);
+  o.event(start('gpt'),base+3000);o.event(end('gpt'),base+4000);
+  o.event(start('claude'),base+5000);
+  assert.ok(!o.snapshot(base+5000).pets.some(p=>p.action==='receive'));
+  const pair=new Office();
+  pair.event(start('gpt'),base);pair.event(start('claude'),base+200);
+  pair.event(start('gpt'),base+300);
+  assert.deepEqual(pair.snapshot(base+400).pets.map(p=>p.id),['gpt','claude']);
+  pair.event(end('gpt'),base+500);pair.event(end('claude'),base+600);
+  assert.deepEqual(pair.snapshot(base+601).pets.map(p=>p.action),['highfive','highfive']);
+});
+test('all scenarios run independently of actual mapping, user stats and crown',()=>{
+  const o=new Office({mapping:{gpt:'kimi'}});
+  o.event(start('gpt'),base);
+  for(const scene of scenarios){
+    const demo=preview('gpt','claude',scene,base,o.settings);
+    assert.equal(demo.demo,scene);
+    assert.equal(demo.pets[0].id,'gpt');
+    assert.equal(demo.pets[0].action,scene==='join'?'start':scene);
+  }
+  assert.equal(o.snapshot(base).pets[0].id,'kimi');
+  assert.deepEqual(o.stats,{});
+  assert.throws(()=>preview('gpt','gpt','join',base,{}));
+});
+test('unknown models cannot win, ties retain the crown and empty days reset it',()=>{
+  const rows=['gpt-6','claude','unknown'].map((model,i)=>({model,at:base+i,input:i===2?4:1,output:1,read:2,write:0,requests:1}));
+  assert.equal(leaderboard(rows,{},base,base+3).crown,'gpt');
+  assert.equal(leaderboard(rows,{},base,base+3,'claude').crown,'claude');
+  assert.equal(leaderboard(rows,{},base+3,Infinity,'claude').crown,'');
+});
+test('watch nested JSONL, ignore history and assemble split writes',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'desk-watch-'));
+  const file=path.join(root,'nested','run.jsonl');
+  await fs.mkdir(path.dirname(file));
+  const line=at=>JSON.stringify({type:'turn_context',payload:{model:'gpt-6.3'},timestamp:new Date(at).toISOString()})+'\n';
+  await fs.writeFile(file,line(Date.now()-60000));
+  const events=[];
+  const stop=watchActivity(event=>events.push(event),[[root,'Codex']]);
+  t.after(async()=>{stop();await fs.rm(root,{force:true,recursive:true});});
+  await delay(150);
+  const fresh=line(Date.now());
+  await fs.appendFile(file,fresh.slice(0,15));
+  await delay(80);assert.equal(events.length,0);
+  await fs.appendFile(file,fresh.slice(15));
+  for(let i=0;i<40&&!events.length;i++)await delay(50);
+  assert.deepEqual(events.map(e=>e.model),['gpt-6.3']);
+});

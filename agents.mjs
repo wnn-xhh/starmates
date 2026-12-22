@@ -184,7 +184,7 @@ async function catalog(home,roaming,local,apps){
     ['Continue',[h('.continue')]],['Kiro',[h('.kiro'),a('Kiro')]],
     ['Antigravity',[a('Antigravity'),h('.gemini/antigravity'),h('.gemini/antigravity-ide')],['.gemini/antigravity*/conversations · steps'],
       ['antigravity','antigravity-ide'].map(dir=>loose(h('.gemini/'+dir+'/conversations'),/\.db$/i,
-        file=>sqlite(file,db=>antigravity(db,path.basename(file),record))))],
+        file=>sqlite(file,db=>antigravity(db,path.basename(file),record).map(row=>({...row,session:path.basename(file)})))))],
     ['OpenClaw',[h('.openclaw')]],['Aider',[h('.aider.conf.yml'),h('.aider')]],['Goose',[h('.config/goose')]],
     ['Factory Droid',[h('.factory')]],['Amp',[h('.config/amp')]],['Hermes Agent',[h('.hermes')]],
     ['Docker Agent (cagent)',[h('.config/cagent')]]
@@ -237,5 +237,6 @@ export async function scanAgents(options={}){
     sources.push(source);
   }
   for(const k of memo.keys())if(!live.has(k))memo.delete(k);
+  if(options.onAgent)for(const [id,event] of events)options.onAgent(id,event);
   return {sources,events};
 }

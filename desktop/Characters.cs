@@ -1,0 +1,354 @@
+using System;
+using System.IO;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
+
+// Optional data-only role packs. The built-in art is drawn locally without a font or image dependency.
+internal sealed class Characters {
+#pragma warning disable 0649 // Deserialized role metadata
+    private sealed class Pack {
+        public int schemaVersion;
+        public string id, version, minEngineVersion;
+        public Dictionary<string,float[]> anchors;
+        public Dictionary<string,string[]> animations;
+        public Dictionary<string,string> parts;
+        public Dictionary<string,Clip> clips;
+        public Dictionary<string,string> bindings;
+        public string[] ambient;
+    }
+    private sealed class Clip {
+        public string[] frames;
+        public int[] ms;
+        public int Length(){
+            if(frames==null||ms==null||frames.Length!=ms.Length||ms.Length>128)return 0;
+            int total=0;
+            foreach(int duration in ms){
+                if(duration<20||duration>10000)return 0;
+                total+=duration;
+            }
+            return total;
+        }
+        public string At(long elapsed,int duration){
+            int t=(int)(elapsed%duration);
+            for(int i=0;i<frames.Length;i++){
+                if(t<ms[i])return frames[i];
+                t-=ms[i];
+            }
+            return frames[0];
+        }
+    }
+#pragma warning restore 0649
+    private sealed class Playback {
+        public string key,ambient;
+        public long serial,started,nextBreak;
+        public int last=-1;
+    }
+    internal sealed class Tap {
+        internal string key,line;
+        internal long start,until;
+    }
+    private sealed class Deck {
+        private readonly List<int> remaining=new List<int>();
+        private int last=-1,size;
+        internal int Pick(int count,Random rng){
+            if(remaining.Count==0||size!=count){
+                remaining.Clear();
+                size=count;
+                for(int i=0;i<count;i++)remaining.Add(i);
+                // Keep the last card out of the first draw of the new round.
+                if(last>=0&&last<count){
+                    remaining[last]=count-1;
+                    remaining[count-1]=last;
+                }
+            }
+            int limit=remaining.Count;
+            if(limit==count&&last>=0&&last<count&&count>1)limit--;
+            int index=rng.Next(limit);
+            last=remaining[index];
+            remaining.RemoveAt(index);
+            return last;
+        }
+    }
+    private readonly Dictionary<string,Deck> decks=new Dictionary<string,Deck>();
+    private readonly Dictionary<string,Playback> players=new Dictionary<string,Playback>();
+    private readonly Random random=new Random();
+    private readonly Dictionary<string,Pack> packs=new Dictionary<string,Pack>();
+    private readonly Dictionary<string,Bitmap> images=new Dictionary<string,Bitmap>();
+    private readonly Queue<string> order=new Queue<string>();
+    private long bytes;
+    private readonly string root=PackRoot();
+    private static string PackRoot(){
+        string dir=AppDomain.CurrentDomain.BaseDirectory;
+        string local=Path.Combine(dir,"characters");
+        if(File.Exists(Path.Combine(dir,"preview.flag"))&&Directory.Exists(local))return local;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StarMates","characters");
+    }
+    private static readonly Color ink=Color.FromArgb(48,45,80);
+    public void Reset(){
+        foreach(var bmp in images.Values)if(bmp!=null)bmp.Dispose();
+        players.Clear();decks.Clear();packs.Clear();images.Clear();order.Clear();bytes=0;
+    }
+    private static bool Plain(string path){return (File.GetAttributes(path)&FileAttributes.ReparsePoint)==0;}
+    private Pack Get(string id){
+        Pack pack;
+        if(packs.TryGetValue(id,out pack))return pack;
+        string folder=Path.Combine(root,id),file=Path.Combine(folder,"manifest.json");
+        try{
+            if(File.Exists(file)&&Plain(root)&&Plain(folder)&&Plain(file)&&new FileInfo(file).Length<65536){
+                pack=new JavaScriptSerializer().Deserialize<Pack>(File.ReadAllText(file));
+                if(pack.schemaVersion!=1||pack.id!=id||(!String.IsNullOrEmpty(pack.minEngineVersion)&&new Version(pack.minEngineVersion)>new Version(2,0,0)))pack=null;
+            }
+        }catch{pack=null;}
+        packs[id]=pack;return pack;
+    }
+    private Bitmap Load(string id,string rel){
+        if(String.IsNullOrEmpty(rel)||!rel.EndsWith(".png",StringComparison.OrdinalIgnoreCase)||rel.Length>200||rel.Contains("..")||rel.Contains(":")||Path.IsPathRooted(rel))return null;
+        string folder=Path.Combine(root,id),file=Path.Combine(folder,rel);
+        Bitmap bmp;
+        if(images.TryGetValue(file,out bmp))return bmp;
+        try{
+            string part=folder;
+            foreach(string name in rel.Split('/','\\')){
+                part=Path.Combine(part,name);
+                if(!Plain(part))return null;
+            }
+            using(var stream=File.OpenRead(file)){
+                byte[] head=new byte[24];
+                if(stream.Length>8388608||stream.Read(head,0,24)!=24||head[0]!=137||head[1]!=80||head[2]!=78||head[3]!=71)return null;
+                for(int i=16;i<=20;i+=4)if(head[i]!=0||head[i+1]!=0||head[i+2]*256+head[i+3]>1024)return null;
+                stream.Position=0;
+                using(var temp=new Bitmap(stream))bmp=new Bitmap(temp);
+            }
+            bytes+=bmp.Width*bmp.Height*4;
+        }catch{bmp=null;}
+        images[file]=bmp;order.Enqueue(file);
+        while(bytes>33554432||order.Count>96){
+            string key=order.Dequeue();var old=images[key];images.Remove(key);
+            if(old!=null){bytes-=old.Width*old.Height*4;old.Dispose();}
+        }
+        return bmp;
+    }
+    private static PointF Anchor(Pack pack,string key,float x,float y){
+        float[] pair;
+        if(pack!=null&&pack.anchors!=null&&pack.anchors.TryGetValue(key,out pair)&&pair!=null&&pair.Length==2&&pair[0]>=0&&pair[0]<=1&&pair[1]>=0&&pair[1]<=1)
+            return new PointF(20+160*pair[0],66+160*pair[1]);
+        return new PointF(x,y);
+    }
+    private static Clip GetClip(Pack pack,string key){
+        Clip clip;
+        return pack!=null&&pack.clips!=null&&key!=null&&pack.clips.TryGetValue(key,out clip)?clip:null;
+    }
+    internal Tap BeginTap(Pet pet,long now){
+        if(pet.tapLines==null||pet.tapLines.Length==0)
+            return new Tap{start=now,until=now+3200,line=pet.count>0?"忙着呢，等我一下！":"今天也一起加油呀。"};
+        Deck deck;
+        if(!decks.TryGetValue(pet.id,out deck))decks[pet.id]=deck=new Deck();
+        int index=deck.Pick(pet.tapLines.Length,random);
+        string key="emote"+(index+1).ToString("D2");
+        var clip=GetClip(Get(pet.id),key);
+        int length=clip==null?0:clip.Length();
+        // Finish a whole number of loops and leave time to read the line.
+        int duration=length>0&&length<=8000?length*((3200+length-1)/length):3200;
+        return new Tap{key=key,line=pet.tapLines[index],start=now,until=now+duration};
+    }
+    // A tap follows the member, independent of the current task or its serial number.
+    private Bitmap TapPose(Pack pack,Pet pet,Tap tap,long now){
+        var clip=GetClip(pack,tap.key);
+        int length=clip==null?0:clip.Length();
+        return length==0?null:Load(pet.id,clip.At(Math.Max(0,now-tap.start),length));
+    }
+    // Resolve per-event time from the desktop clock. Repeated SSE snapshots keep their phase.
+    private Bitmap Motion(Pack pack,Pet pet,string action,long now,string mode){
+        if(pack==null||pack.clips==null)return null;
+        string key=String.IsNullOrEmpty(action)?pet.status:action;
+        if(String.IsNullOrEmpty(key))return null;
+        Playback state;
+        if(!players.TryGetValue(pet.id,out state))players[pet.id]=state=new Playback();
+        if(state.key!=key||state.serial!=pet.serial||state.started>now){
+            state.key=key;state.serial=pet.serial;state.started=now;
+            state.nextBreak=now+random.Next(4200,8500);
+            state.ambient=null;
+        }
+        string target=key;
+        bool resting=key=="idle"&&pet.count==0&&pack.ambient!=null&&pack.ambient.Length>0;
+        if(resting){
+            if(mode=="quiet"||now<state.nextBreak)return null;
+            if(state.ambient==null){
+                int n=pack.ambient.Length;
+                state.last=state.last<0||n==1?random.Next(n):(state.last+random.Next(1,n))%n;
+                state.ambient=pack.ambient[state.last];state.started=now;
+            }
+            target=state.ambient;
+        }else if(pack.bindings!=null&&pack.bindings.ContainsKey(key)){
+            target=pack.bindings[key];
+        }
+        var clip=GetClip(pack,target);
+        int duration=clip==null?0:clip.Length();
+        long elapsed=now-state.started;
+        if(resting&&elapsed>=duration){
+            state.ambient=null;
+            state.nextBreak=now+(mode=="playful"?random.Next(3500,7500):random.Next(9500,15500));
+            return null;
+        }
+        return duration==0?null:Load(pet.id,clip.At(elapsed,duration));
+    }
+    private bool Packed(Graphics g,Pack pack,Pet p,string action,long ms,double stride=-1){
+        if(pack==null)return false;
+        string fallback=p.status=="work"?(p.count>1?"type_fast":"type_normal"):p.status;
+        string[] frames;
+        if(pack.animations!=null)foreach(string key in new string[]{action,fallback,"idle"}){
+            if(key!="" && pack.animations.TryGetValue(key,out frames)&&frames!=null&&frames.Length>0){
+                long tick=key=="walk"&&stride>=0?(long)Math.Floor(stride+0.5):ms/115;
+                var frame=Load(p.id,frames[tick%frames.Length]);
+                if(frame!=null){g.DrawImage(frame,20,66,160,160);return true;}
+            }
+        }
+        if(pack.parts==null)return false;
+        string path;
+        if(!pack.parts.TryGetValue("body",out path)||Load(p.id,path)==null)return false;
+        float breath=(float)Math.Sin(ms/470.0)*2;
+        foreach(var key in new string[]{"hair_back","tail","body","head","ears",ms%3500<170?"eyes_blink":"eyes_open"}){
+            if(!pack.parts.TryGetValue(key,out path))continue;
+            var image=Load(p.id,path);
+            if(image!=null)g.DrawImage(image,20,66+(key=="body"?0:breath),160,160);
+        }
+        return true;
+    }
+    internal static GraphicsPath Round(float x,float y,float w,float h,float radius){
+        var path=new GraphicsPath();
+        float d=radius*2;
+        path.AddArc(x,y,d,d,180,90);path.AddArc(x+w-d,y,d,d,270,90);
+        path.AddArc(x+w-d,y+h-d,d,d,0,90);path.AddArc(x,y+h-d,d,d,90,90);path.CloseFigure();
+        return path;
+    }
+    private static void Box(Graphics g,Color color,float x,float y,float w,float h,float r){
+        using(var path=Round(x,y,w,h,r))
+        using(var brush=new SolidBrush(color))
+        using(var pen=new Pen(ink,2.6f)){
+            g.FillPath(brush,path);g.DrawPath(pen,path);
+        }
+    }
+    private static void Shape(Graphics g,Color c,params Point[] points){
+        using(var brush=new SolidBrush(c))
+        using(var pen=new Pen(ink,2.4f){LineJoin=LineJoin.Round}){
+            g.FillPolygon(brush,points);g.DrawPolygon(pen,points);
+        }
+    }
+    private static void Dot(Graphics g,Color c,float x,float y,float w,float h){
+        using(var brush=new SolidBrush(c))g.FillEllipse(brush,x,y,w,h);
+    }
+    private static void Intern(Graphics g,Pet p,string action,long ms){
+        Color c=ColorTranslator.FromHtml(p.color);
+        Color light=Color.FromArgb(110+c.R/2,110+c.G/2,110+c.B/2);
+        Color cream=Color.FromArgb(255,244,229);
+        bool sleep=action=="sleep",work=p.status=="work",happy=action=="done"||action=="highfive"||action=="tap"||action=="crown";
+        int step=action=="walk"?(int)(Math.Sin(ms/120.0)*6):0;
+        int breath=(int)Math.Round(Math.Sin(ms/470.0)*2);
+        Box(g,ink,74,199+step,20,24,8);Box(g,ink,106,199-step,20,24,8);
+        Box(g,c,65,143,70,63,21);
+        Box(g,cream,83,151,34,47,10);
+        Box(g,Color.FromArgb(255,190,81),92,173,16,14,3);
+        int lift=happy||action=="drag"||action=="stretch"?24:work?(int)(Math.Sin(ms/(p.count>1?49.0:86.0))*4):0;
+        for(int j=0;j<2;j++){
+            int x=j==0?51:124,off=lift*(work&&!happy&&j==0?-1:1);
+            Box(g,light,x,156-off,25,34,12);
+            Box(g,cream,x+2,172-off,21,19,9);
+        }
+        var state=g.Save();
+        g.TranslateTransform(0,breath+(sleep?13:0));
+        if(action=="drag"||action=="tap"){g.TranslateTransform(100,142);g.RotateTransform((float)Math.Sin(ms/150.0)*9);g.TranslateTransform(-100,-142);}
+        switch(p.id){
+            case "gemini":
+                Shape(g,c,new Point(53,114),new Point(53,65),new Point(88,85));
+                Shape(g,c,new Point(112,85),new Point(147,65),new Point(147,114));break;
+            case "deepseek":
+                Shape(g,c,new Point(100,84),new Point(81,77),new Point(74,63),new Point(91,66),new Point(100,74),new Point(109,66),new Point(126,63),new Point(119,77));break;
+            case "glm":case "doubao":
+                Box(g,c,48,67,31,34,15);Box(g,c,121,67,31,34,15);break;
+            case "kimi":case "qwen":
+                Shape(g,Color.Gold,new Point(73,96),new Point(46,89),new Point(49,64),new Point(82,84));break;
+            case "grok":
+                Shape(g,c,new Point(57,105),new Point(58,67),new Point(89,84),new Point(116,65),new Point(126,96));break;
+        }
+        // Tinted hood, small hair tufts, oversized headphones and a tiny enamel pin.
+        using(var path=Round(46,77,108,86,39))
+        using(var paint=new LinearGradientBrush(new Point(0,77),new Point(0,163),light,c))
+        using(var pen=new Pen(ink,3)){
+            g.FillPath(paint,path);g.DrawPath(pen,path);
+            if(p.id=="gpt"||p.id=="intern")g.DrawBezier(pen,98,79,96,67,120,60,118,72);
+        }
+        if(p.id=="claude"||p.id=="minimax"){
+            Box(g,p.id=="claude"?c:cream,56,68,88,24,12);
+            Box(g,light,61,85,77,10,5);
+        }
+        Box(g,cream,55,102,90,59,28);
+        Shape(g,c,new Point(52,123),new Point(60,94),new Point(96,86),new Point(133,91),new Point(146,122),new Point(117,108),new Point(122,117),new Point(99,107),new Point(84,119),new Point(85,108));
+        Dot(g,Color.FromArgb(195,255,255,255),72,86,13,5);
+        Dot(g,Color.White,88,85,5,4);
+        for(int i=0;i<2;i++){
+            int x=i==0?78:121;
+            Box(g,c,i==0?41:142,119,17,28,8);
+            Dot(g,Color.FromArgb(255,187,171),x-8,138,16,7);
+            if(sleep||happy||ms%3700<160){
+                using(var pen=new Pen(ink,3))g.DrawArc(pen,x-6,129,12,8,happy?185:5,170);
+            }else{
+                Dot(g,ink,x-6,122,13,17);Dot(g,c,x-4,132,9,6);Dot(g,Color.White,x-4,123,5,5);
+            }
+        }
+        using(var pen=new Pen(ink,2.5f))g.DrawArc(pen,95,137,10,7,action=="error"?180:0,180);
+        var pin=g.Save();g.TranslateTransform(136,102);g.RotateTransform(18);
+        Box(g,Color.FromArgb(255,196,76),-10,-7,20,14,5);g.Restore(pin);
+        g.Restore(state);
+    }
+    internal bool Draw(Graphics g,Pet p,string action,bool crown,long ms,string mode="normal",PetWalk gait=null,Tap tap=null){
+        var pack=Get(p.id);
+        var pose=tap==null?Motion(pack,p,action,ms,mode):TapPose(pack,p,tap,ms);
+        bool moving=action=="walk"&&gait!=null;
+        var mirror=moving&&gait.Direction<0?g.Save():null;
+        if(mirror!=null){g.TranslateTransform(200,0);g.ScaleTransform(-1,1);}
+        if(pose!=null)g.DrawImage(pose,20,66,160,160);
+        else if(!Packed(g,pack,p,action,ms,moving?gait.Phase:-1))Intern(g,p,action,ms);
+        if(mirror!=null)g.Restore(mirror);
+        int bob=(int)(Math.Sin(ms/510.0)*3);
+        if(pose==null&&action=="tea"){
+            Box(g,Color.White,106,168+bob,17,14,6);
+            Box(g,Color.FromArgb(255,222,172),78,163+bob,35,25,9);
+            Dot(g,Color.Sienna,81,164+bob,29,7);
+        }else if(pose==null&&action=="snack"){
+            Box(g,Color.FromArgb(245,187,95),89,155+bob,30,30,15);
+            for(int i=0;i<3;i++)Dot(g,ink,96+i*6,163+bob+i%2*8,4,4);
+        }else if(pose==null&&action=="read"){
+            Box(g,Color.White,66,158+bob,34,35,6);Box(g,Color.White,100,158+bob,34,35,6);
+            using(var pen=new Pen(ink,2))for(int j=0;j<3;j++)g.DrawLine(pen,73,168+bob+j*6,93,168+bob+j*6);
+        }
+        if(pose==null&&(p.status=="work"||p.status=="wait")){
+            int n=Math.Min(4,Math.Max(1,p.count));
+            var desk=Anchor(pack,"desk",100,190);
+            for(int i=0;i<n;i++){
+                var st=g.Save();
+                g.TranslateTransform(desk.X+(i-(n-1)/2f)*(n==4?42:50),desk.Y+(i%2)*4);
+                if(n>1)g.ScaleTransform(n==4?.58f:.72f,n==4?.65f:.8f);
+                Box(g,Color.FromArgb(87,94,144),-37,-21,74,44,6);
+                Box(g,Color.FromArgb(190,198,242),-40,18,80,7,3);
+                Dot(g,Color.White,-5,-7,10,10);g.Restore(st);
+            }
+        }
+        if(crown){
+            var pt=Anchor(pack,"crown",100,77);var state=g.Save();
+            g.TranslateTransform(pt.X,pt.Y);g.RotateTransform(-9);
+            Shape(g,Color.FromArgb(255,199,65),new Point(-18,4),new Point(-23,-18),new Point(-10,-10),new Point(0,-24),new Point(10,-10),new Point(23,-18),new Point(18,4));
+            Dot(g,Color.White,-3,-10,6,6);g.Restore(state);
+        }
+        string mark=tap!=null?"":action=="error"?"!":p.status=="wait"?"?":action=="sleep"?"z":action=="highfive"?"★":"";
+        if(mark!="")using(var f=new Font("Segoe UI",26,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString(mark,f,Brushes.DarkOrange,153,77);
+        return pose!=null;
+    }
+    internal static void Deliver(Graphics g,long age){
+        double t=Math.Max(0,Math.Min(1,(age-400)/1750.0));
+        float x=117+(float)(122*t),y=143-(float)(54*Math.Sin(Math.PI*t));
+        Box(g,Color.FromArgb(255,199,80),x,y,42,30,4);
+        using(var pen=new Pen(ink,2)){g.DrawLine(pen,x,y+1,x+21,y+15);g.DrawLine(pen,x+21,y+15,x+42,y+1);}
+    }
+}

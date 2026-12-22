@@ -21,7 +21,7 @@ function message(fields){
   }));
 }
 test('Antigravity uses step time and exclusive input, deduplicates copies and resolves response aliases',async t=>{
-  const home=await fs.mkdtemp(path.join(os.tmpdir(),'tokenscope-antigravity-'));
+  const home=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-antigravity-'));
   t.after(()=>fs.rm(home,{recursive:true,force:true}));
   const scan=()=>scanAgents({home,roaming:home,local:home,apps:[],commands:new Set()});
   const file=path.join(home,'.gemini/antigravity/conversations/session.db');
@@ -60,7 +60,7 @@ test('Antigravity uses step time and exclusive input, deduplicates copies and re
 });
 
 test('shared MiniMax and OpenCode requests count once, with both app views available',async t=>{
-  const home=await fs.mkdtemp(path.join(os.tmpdir(),'tokenscope-agents-'));
+  const home=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-agents-'));
   t.after(()=>fs.rm(home,{recursive:true,force:true}));
   const time=Date.now(),tokens={input:60,output:5,reasoning:0,cache:{read:40,write:0},total:105};
   async function database(file,setup){

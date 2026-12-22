@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 test('deduplicates response and context counters across a compaction and a repeated scan', async t => {
-  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'tokenscope-collector-'));
+  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-collector-'));
   t.after(()=>fs.rm(tmp,{recursive:true,force:true}));
   const previous={CODEX_HOME:process.env.CODEX_HOME,CLAUDE_CONFIG_DIR:process.env.CLAUDE_CONFIG_DIR};
   t.after(()=>{ for(const [key,value] of Object.entries(previous)) {

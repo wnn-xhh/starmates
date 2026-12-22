@@ -10,9 +10,9 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-[assembly: AssemblyTitle("TokenScope")]
-[assembly: AssemblyDescription("本机 AI 用量与费用看板")]
-[assembly: AssemblyProduct("TokenScope")]
+[assembly: AssemblyTitle("伴工室 · StarMates")]
+[assembly: AssemblyDescription("伴工室 · AI 桌宠与本机用量看板")]
+[assembly: AssemblyProduct("StarMates")]
 
 internal static class Program
 {
@@ -20,7 +20,7 @@ internal static class Program
     private static extern int RegisterWindowMessage(string name);
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
-    internal static readonly int ActivateMessage = RegisterWindowMessage("TokenScope.Show.492F2216");
+    internal static readonly int ActivateMessage = RegisterWindowMessage("StarMates.Show.492F2216");
 
     [STAThread]
     private static void Main()
@@ -32,7 +32,7 @@ internal static class Program
             return;
         }
         bool first;
-        using (var guard = new Mutex(true, @"Local\TokenScope.Desktop.492F2216", out first))
+        using (var guard = new Mutex(true, @"Local\StarMates.Desktop.492F2216", out first))
         {
             if (!first)
             {
@@ -41,7 +41,7 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new DashboardWindow());
+            using (var app = new TrayApplicationContext()) Application.Run(app);
             GC.KeepAlive(guard);
         }
     }
@@ -49,7 +49,14 @@ internal static class Program
 
 internal sealed class DashboardWindow : Form
 {
-    private readonly string userData = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TokenScope");
+    private readonly string userData = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StarMates");
+    internal event Action<Uri> Started;
+    internal event Action ToggleHidden;
+    internal event Action ExitRequested;
+    private bool hotKey;
+    private readonly System.Windows.Forms.Timer releaseWeb = new System.Windows.Forms.Timer { Interval=30000 };
+    private string lastPage;
+    private bool opening;
     private readonly Label status = new Label();
     private Process service;
     private Uri localUrl;
@@ -59,7 +66,7 @@ internal sealed class DashboardWindow : Form
 
     internal DashboardWindow()
     {
-        Text = "TokenScope · 本机 AI 用量";
+        Text = "伴工室 · StarMates";
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1280, 880);
         MinimumSize = new Size(550, 440);
@@ -68,24 +75,58 @@ internal sealed class DashboardWindow : Form
         Font = new Font("Microsoft YaHei UI", 10);
         status.Dock = DockStyle.Fill;
         status.TextAlign = ContentAlignment.MiddleCenter;
-        status.Text = "正在启动本机用量看板…";
+        status.Text = "正在打开伴工室…";
         Controls.Add(status);
         Shown += async delegate
         {
             await StartDashboard();
-            if (ready && !closing) await DesktopUpdate.Check(this, userData);
+            if (ready && !closing && !File.Exists(Path.Combine(Application.StartupPath,"preview.flag")))
+                await DesktopUpdate.Check(this, userData, Quit);
         };
-        FormClosing += delegate { closing = true; StopService(); };
+        releaseWeb.Tick+=delegate{
+            releaseWeb.Stop();
+            if(Visible||web==null||opening)return;
+            if(web.Source!=null)lastPage=web.Source.Fragment.TrimStart('#');
+            Controls.Remove(web);web.Dispose();web=null;
+        };
+        FormClosing += delegate(object sender, FormClosingEventArgs e) {
+            if (!closing && ready && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                Hide();
+                releaseWeb.Start();
+                return;
+            }
+            closing = true;
+            releaseWeb.Dispose();
+            if (hotKey) UnregisterHotKey(Handle, 61);
+            if (ExitRequested != null) ExitRequested();
+            StopService();
+        };
+    }
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    internal bool BindShortcut() { return hotKey=RegisterHotKey(Handle,61,0x4003,(uint)Keys.H); }
+    internal void Quit(){closing=true;Close();}
+    internal async void Present(string page){
+        releaseWeb.Stop();
+        if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
+        Show(); Activate();
+        if(ready&&web==null&&!opening&&Controls.Count==1){
+            if(page==null)page=lastPage;
+            await OpenDashboard();
+            if(closing||web==null)return;
+        }
+        if (page!=null && localUrl!=null) {
+            var url=new Uri(localUrl,"#"+page);
+            if (web!=null && web.CoreWebView2!=null) web.Source=url;
+            else OpenExternal(url.AbsoluteUri);
+        }
     }
 
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == Program.ActivateMessage)
-        {
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Show();
-            Activate();
-        }
+        if (message.Msg == Program.ActivateMessage) Present(null);
+        if (message.Msg == 0x0312 && ToggleHidden!=null) ToggleHidden();
         base.WndProc(ref message);
     }
 
@@ -95,6 +136,10 @@ internal sealed class DashboardWindow : Form
         {
             Directory.CreateDirectory(userData);
             string portFile = Path.Combine(userData, "port.txt");
+            if (!File.Exists(portFile)){
+                var oldPort = Path.Combine(Path.GetDirectoryName(userData), "DeskMates", "port.txt");
+                if (File.Exists(oldPort)) File.Copy(oldPort, portFile);
+            }
             int port;
             if (!File.Exists(portFile) || !int.TryParse(File.ReadAllText(portFile), out port) || port < 1024 || port > 65535)
                 port = 4317;
@@ -107,14 +152,19 @@ internal sealed class DashboardWindow : Form
             start.RedirectStandardError = true;
             start.RedirectStandardInput = true;
             start.EnvironmentVariables["PORT"] = port.ToString();
-            start.EnvironmentVariables["TOKENSCOPE_DESKTOP"] = "1";
+            start.EnvironmentVariables["STARMATES_DESKTOP"] = "1";
+            string previewPacks = Path.Combine(Application.StartupPath, "characters");
+            if (File.Exists(Path.Combine(Application.StartupPath, "preview.flag")) && Directory.Exists(previewPacks))
+                start.EnvironmentVariables["STARMATES_PREVIEW_PACKS"] = previewPacks;
+            else
+                start.EnvironmentVariables.Remove("STARMATES_PREVIEW_PACKS");
             start.EnvironmentVariables.Remove("NODE_OPTIONS");
             service = new Process { StartInfo = start, EnableRaisingEvents = true };
             service.Exited += delegate
             {
                 if (!ready || closing || !IsHandleCreated) return;
                 try { BeginInvoke(new Action(delegate {
-                    if (!closing) { MessageBox.Show(this, "本机采集服务已退出，请重新打开 TokenScope。", "TokenScope"); Close(); }
+                    if (!closing) { MessageBox.Show(this, "本机采集服务已退出，请重新打开伴工室。", "伴工室"); Quit(); }
                 })); } catch (InvalidOperationException) { }
             };
             service.Start();
@@ -124,14 +174,16 @@ internal sealed class DashboardWindow : Form
                 throw new IOException("本机服务启动超时。");
             if (closing) return;
             string result = await line;
-            const string prefix = "TokenScope  ";
+            const string prefix = "StarMates  ";
             if (result == null || !result.StartsWith(prefix, StringComparison.Ordinal) ||
                 !Uri.TryCreate(result.Substring(prefix.Length), UriKind.Absolute, out localUrl) ||
                 localUrl.Scheme != "http" || localUrl.Host != "127.0.0.1")
                 throw new IOException("本机服务未能启动，请检查安装文件和本机端口。");
             File.WriteAllText(portFile, localUrl.Port.ToString());
             ready = true;
-            await OpenDashboard();
+            if (Started!=null) Started(localUrl);
+            if (Array.IndexOf(Environment.GetCommandLineArgs(),"--tray")>=0) Hide();
+            else await OpenDashboard();
         }
         catch (Exception error)
         {
@@ -143,6 +195,7 @@ internal sealed class DashboardWindow : Form
 
     private async Task OpenDashboard()
     {
+        opening=true;
         try
         {
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(userData, "WebView"), null);
@@ -171,13 +224,14 @@ internal sealed class DashboardWindow : Form
         catch (Exception)
         {
             if (closing) return;
-            if (web != null) { Controls.Remove(web); web.Dispose(); }
+            if (web != null) { Controls.Remove(web); web.Dispose(); web=null; }
             status.Text = "已启用浏览器模式。使用看板期间请保持此窗口打开。";
-            var open = new Button { Text = "打开用量看板", Dock = DockStyle.Bottom, Height = 52 };
+            var open = new Button { Text = "打开伴工室", Dock = DockStyle.Bottom, Height = 52 };
             open.Click += delegate { OpenExternal(localUrl.AbsoluteUri); };
             Controls.Add(open);
             OpenExternal(localUrl.AbsoluteUri);
         }
+        finally { opening=false; }
     }
 
     private void OpenExternal(string url)

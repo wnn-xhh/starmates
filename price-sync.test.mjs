@@ -35,7 +35,7 @@ test('parses new CNY table rows but refuses a reordered cache column',()=>{
 });
 
 test('discovers new models, refreshes prices and retains each last usable tariff offline',async t=>{
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tokenscope-rates-'));
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-rates-'));
   const file=path.join(dir,'prices.json');
   t.after(async()=>{setDownloadedPrices([]);await fs.rm(dir,{recursive:true,force:true});});
   let clock=Date.now(),requests=0,open=openPage(2),anthropic=claudePage;

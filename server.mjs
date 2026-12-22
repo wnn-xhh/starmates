@@ -2,23 +2,50 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {collect} from './collector.mjs';
+import {Worker} from 'node:worker_threads';
+import {officeService} from './office-service.mjs';
 import {exchangeRate} from './exchange.mjs';
 import {createPriceSync} from './price-sync.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4317);
-const desktop = process.env.TOKENSCOPE_DESKTOP === '1';
-const settingsFile = path.join(desktop ? path.join(process.env.LOCALAPPDATA, 'TokenScope', 'data') : path.join(root, '.local'), 'billing.json');
+const desktop = process.env.STARMATES_DESKTOP === '1';
+const dir=process.env.STARMATES_DATA || (desktop?path.join(process.env.LOCALAPPDATA,'StarMates','data'):path.join(root,'.local'));
+if(desktop&&!process.env.STARMATES_DATA){
+  const {importPreviousData}=await import('./migration.mjs');
+  await importPreviousData(process.env.LOCALAPPDATA);
+}
+const settingsFile = path.join(dir,'billing.json');
 const prices=await createPriceSync(path.join(path.dirname(settingsFile),'official-prices.json'));
 const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/style.css','style.css'],['/icons.js','icons.js'],['/charts.js','charts.js'],['/mark.svg','mark.svg']]);
-const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 assets.set('/pricing.js','pricing.js');
+for(const name of ['members.js','office.js','reactions.js','office.css','studio.css','sea.png'])assets.set('/'+name,name);
 let snapshot, pricedWith, scanning, saving = Promise.resolve();
+const started=Date.now();
+let worker;
+const background=()=>scan().catch(()=>{});
+const office=await officeService(dir,background,desktop);
 function scan(){
-  scanning ??= collect().then(data=>{
-    snapshot=data;
-    pricedWith=prices.status().entries;
+  if(scanning)return scanning;
+  worker??=new Worker(new URL('./scan-worker.mjs',import.meta.url),{workerData:{started}});
+  const entries=prices.status().entries;
+  const active=worker;
+  scanning=new Promise((resolve,reject)=>{
+    function cleanup(){
+      active.off('error',failed);active.off('message',receive);
+    }
+    function failed(error){
+      cleanup();worker=null;active.terminate();reject(error);
+    }
+    function receive(data){
+      cleanup();
+      if(data.failed)return reject(Error('scan'));
+      snapshot=data.snapshot;pricedWith=entries;
+      office.update(snapshot,data.recent);
+      resolve();
+    }
+    active.once('message',receive);active.once('error',failed);active.postMessage(entries);
   }).finally(()=>scanning=null);
   return scanning;
 }
@@ -51,13 +78,14 @@ const server = http.createServer(async (req,res) => {
     const hosts = ['127.0.0.1:'+boundPort,'localhost:'+boundPort];
     if (!hosts.includes(req.headers.host)) return send(403,'text/plain','本机访问专用');
     const url = new URL(req.url, 'http://' + req.headers.host);
+    if(url.pathname==='/api/live'||url.pathname.startsWith('/api/pet/'))return await office.route(req,res,url,send);
     if(url.pathname==='/api/prices/refresh' && req.method==='POST'){
       if(req.headers.origin!==url.origin || req.headers['content-type']!=='application/json')return send(403,'text/plain','仅支持本机页面操作');
       await prices.refresh(true);
       return send(200,'application/json','{"ok":true}');
     }
     if (url.pathname === '/api/usage' && req.method === 'GET') {
-      const stale=!snapshot || Date.now()-snapshot.updated>10000 || url.searchParams.has('refresh');
+      const stale=!snapshot || Date.now()-snapshot.updated>30000 || url.searchParams.has('refresh');
       const [billing,fx]=await Promise.all([settings(),exchangeRate(),stale?scan():scanning]);
       // Reprice raw requests before minute aggregation if an update finished during a scan.
       if(pricedWith!==prices.status().entries)await scan();
@@ -90,13 +118,21 @@ server.on('error',e=>{
   process.exit(1);
 });
 server.once('listening',()=>{
-  console.log('TokenScope  http://127.0.0.1:'+server.address().port);
+  console.log('StarMates  http://127.0.0.1:'+server.address().port);
+  background();
   prices.refresh();
   setInterval(()=>prices.refresh(),15*60000).unref();
 });
+async function shutdown(){
+  server.close();
+  await Promise.all([office.close(),saving,worker?.terminate()]);
+  process.exit(0);
+}
+process.once('SIGINT',shutdown);
+process.once('SIGTERM',shutdown);
 if(desktop){
   // The launcher owns this pipe. Its closure also stops the collector after a crash.
-  process.stdin.once('end',()=>process.exit(0));
+  process.stdin.once('end',shutdown);
   process.stdin.resume();
 }
 server.listen(port,'127.0.0.1');

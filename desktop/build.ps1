@@ -1,8 +1,9 @@
 # Build a self-contained, current-user Windows x64 installer.
+param([switch]$Preview)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
-$cacheDir = Join-Path $env:LOCALAPPDATA 'TokenScope.BuildCache'
+$cacheDir = Join-Path $env:LOCALAPPDATA 'StarMates.BuildCache'
 $buildBase = Join-Path $root '.build'
 $work = Join-Path $buildBase ([Guid]::NewGuid().ToString('N'))
 $payload = Join-Path $work 'payload'
@@ -54,25 +55,33 @@ try {
         Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
         foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
     } finally { $zip.Dispose() }
-    foreach ($name in @('server.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json')) {
+    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
-    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg')) {
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
     }
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    $icon = Join-Path $PSScriptRoot 'TokenScope.ico'
+    $icon = Join-Path $PSScriptRoot 'StarMates.ico'
     $versionSource = Join-Path $work 'Version.cs'
     [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyVersion("{0}.0")][assembly: System.Reflection.AssemblyFileVersion("{0}.0")]' -f $version))
     $common = @('/nologo','/codepage:65001','/optimize+','/target:winexe','/platform:x64',"/win32icon:$icon",
         "/resource:$PSScriptRoot\update-key.xml,update-key.xml",'/r:System.Windows.Forms.dll')
-    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\TokenScope.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\TokenScope.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" $versionSource
+    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\StarMates.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\StarMates.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" "$PSScriptRoot\Tray.cs" "$PSScriptRoot\PetWindow.cs" "$PSScriptRoot\Characters.cs" $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Desktop launcher compilation failed.' }
+    if ($Preview) {
+        $target = Join-Path $releaseDir 'StarMates-Preview'
+        $null = [IO.Directory]::CreateDirectory($target)
+        [IO.File]::WriteAllText((Join-Path $payload 'preview.flag'), 'Local preview')
+        Copy-Item -Path "$payload\*" -Destination $target -Recurse -Force
+        Write-Output "Preview: $target\StarMates.exe"
+        return
+    }
     $manifest = Join-Path $work 'installed-files.txt'
     $files = @(Get-ChildItem -LiteralPath $payload -File -Recurse | ForEach-Object { $_.FullName.Substring($payload.Length+1) })
-    [IO.File]::WriteAllLines($manifest, [string[]]($files + @('Uninstall.exe','TokenScope.Update.exe')))
-    & $csc @common "/resource:$manifest,installed-files.txt" "/out:$payload\TokenScope.Update.exe" "$PSScriptRoot\InstallUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" $versionSource
+    [IO.File]::WriteAllLines($manifest, [string[]]($files + @('Uninstall.exe','StarMates.Update.exe')))
+    & $csc @common "/resource:$manifest,installed-files.txt" "/out:$payload\StarMates.Update.exe" "$PSScriptRoot\InstallUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Update helper compilation failed.' }
     $cleanup = Join-Path $work 'uninstall-files.nsh'
     $lines = @(Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {
@@ -82,7 +91,7 @@ try {
         'RMDir "$INSTDIR\' + $_.FullName.Substring($payload.Length+1) + '"'
     })
     [IO.File]::WriteAllLines($cleanup, [string[]]$lines, [Text.Encoding]::UTF8)
-    $name = "TokenScope-Setup-$version-windows-x64.exe"
+    $name = "StarMates-Setup-$version-windows-x64.exe"
     $output = Join-Path $work $name
     & "$work\nsis-3.11\makensis.exe" /V2 /INPUTCHARSET UTF8 "/DAPP_VERSION=$version" "/DOUTPUT=$output" "/DICON_FILE=$icon" "/DPAYLOAD=$payload" "/DCLEANUP=$cleanup" "$PSScriptRoot\installer.nsi"
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
@@ -91,7 +100,7 @@ try {
     Copy-Item -LiteralPath $output -Destination $release -Force
     $digest = (Get-Digest $release).ToLowerInvariant()
     [IO.File]::WriteAllText("$release.sha256", "$digest  $name" + [Environment]::NewLine, [Text.Encoding]::ASCII)
-    $signingKey = Join-Path $env:LOCALAPPDATA 'TokenScope.Release\signing-key.dpapi'
+    $signingKey = Join-Path $env:LOCALAPPDATA 'StarMates.Release\signing-key.dpapi'
     if (Test-Path -LiteralPath $signingKey) {
         Add-Type -AssemblyName System.Security
         $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider ([Security.Cryptography.CspParameters]::new(24))

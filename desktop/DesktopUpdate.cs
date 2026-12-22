@@ -109,7 +109,7 @@ internal sealed class DesktopUpdate : Form
         }
     }
 
-    internal static async Task Check(Form owner, string userData)
+    internal static async Task Check(Form owner, string userData, Action quit)
     {
         try
         {
@@ -123,7 +123,7 @@ internal sealed class DesktopUpdate : Form
                 var release = SelectRelease(System.Text.Encoding.UTF8.GetString(bytes), current);
                 if (release == null || owner.IsDisposed || owner.Disposing) return;
                 using (var dialog = new DesktopUpdate(release, current, root))
-                    if (dialog.ShowDialog(owner) == DialogResult.OK) owner.Close();
+                    if (dialog.ShowDialog(owner) == DialogResult.OK) quit();
             }
         }
         catch (Exception error)
@@ -144,7 +144,7 @@ internal sealed class DesktopUpdate : Form
                 Directory.GetLastWriteTimeUtc(dir) > DateTime.UtcNow.AddDays(-1)) continue;
             try
             {
-                foreach (var file in Directory.GetFiles(dir, "TokenScope-Setup-*-windows-x64.exe*")) File.Delete(file);
+                foreach (var file in Directory.GetFiles(dir, "StarMates-Setup-*-windows-x64.exe*")) File.Delete(file);
                 File.Delete(Path.Combine(dir, UpdatePackage.Helper));
                 Directory.Delete(dir);
             }
@@ -165,7 +165,7 @@ internal sealed class DesktopUpdate : Form
     {
         release = available;
         folder = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        Text = "TokenScope 更新";
+        Text = "StarMates 更新";
         Font = new Font("Microsoft YaHei UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);

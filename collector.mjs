@@ -114,7 +114,7 @@ async function scanFile(file, source) {
   return state;
 }
 
-export async function collect({includeAgents=true}={}) {
+export async function collect({includeAgents=true,onAgent}={}) {
   const events = new Map(), profiles = [], live = new Set();
   for (const source of sources) {
     const list = [], errors = new Set();
@@ -133,7 +133,7 @@ export async function collect({includeAgents=true}={}) {
   }
   for (const file of files.keys()) if (!live.has(file)) files.delete(file);
   if(includeAgents){
-    const discovered=await scanAgents();
+    const discovered=await scanAgents({onAgent});
     profiles.push(...discovered.sources);
     for(const [id,row] of discovered.events)events.set('agent:'+id,row);
   }

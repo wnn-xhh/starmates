@@ -7,14 +7,14 @@ using System.Text.RegularExpressions;
 
 internal static class UpdatePackage
 {
-    internal const string Helper = "TokenScope.Update.exe";
-    internal const string UpdateMutex = @"Local\TokenScope.Update.492F2216";
+    internal const string Helper = "StarMates.Update.exe";
+    internal const string UpdateMutex = @"Local\StarMates.Update.492F2216";
 
     internal static string FileName(string version)
     {
         if (!Regex.IsMatch(version, @"\A(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\z"))
             throw new InvalidDataException("版本号无效。");
-        return "TokenScope-Setup-" + version + "-windows-x64.exe";
+        return "StarMates-Setup-" + version + "-windows-x64.exe";
     }
 
     internal static string Resource(string name)

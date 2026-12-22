@@ -1,7 +1,32 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><title>TokenScope · 本机 AI 用量</title></head>
-<body><header class="topbar"><div class="topinner"><a class="brand" href="#overview"><img src="/mark.svg" width="36" height="36" alt=""><span>TokenScope</span></a><nav aria-label="主导航"><a href="#overview" data-nav="overview"><i data-i="dashboard"></i>用量总览</a><a href="#models" data-nav="models"><i data-i="layers"></i>模型明细</a><a href="#sources" data-nav="sources"><i data-i="database"></i>数据源</a></nav><span class="local"><i data-i="monitor"></i>本地工作区</span></div></header>
-<main><div id="status" role="status"></div><section class="heading"><div><div class="heading-context" id="date-heading"></div><h1 id="page-title">用量总览</h1></div><div class="controls"><label class="date-select"><i data-i="calendar"></i><select id="range" aria-label="统计时间范围"><option value="today" selected>今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">选择日期</option></select><i data-i="chevron"></i></label><input id="custom-day" type="date" aria-label="统计日期" hidden><button id="refresh"><i data-i="refresh"></i><span>刷新</span></button></div></section>
-<div id="content" aria-busy="true"><div class="loading">正在读取本机用量记录…</div></div><footer><span><img src="/mark.svg" width="16" height="16" alt="">TokenScope</span><span id="sync-status">读取本机日志中</span></footer></main>
-<dialog id="billing-dialog"><form id="billing-form"><div class="dialog-title"><h2>费用设置</h2><button type="button" id="close-dialog" class="icon-button" aria-label="关闭"><i data-i="close"></i></button></div><div class="seg large"><button type="button" data-btab="rate">模型费率</button><button type="button" data-btab="bill">登记实付</button></div><div id="form-fields"></div><p id="form-status" role="status"></p><button type="submit" class="primary">保存</button></form></dialog>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><title>伴工室 · StarMates</title><link rel="stylesheet" href="/office.css"><link rel="stylesheet" href="/studio.css"></head>
+<body><div id="shell">
+<aside>
+  <a class="brand" href="#overview" aria-label="伴工室 StarMates 首页"><img src="/mark.svg" width="46" height="46" alt=""><span>伴工室<small>StarMates</small></span></a>
+  <nav aria-label="主导航">
+    <a href="#overview" data-nav="overview" aria-label="我的工位" title="我的工位"><i data-i="home"></i><span>我的工位</span></a>
+    <a href="#crew" data-nav="crew" aria-label="成员图鉴" title="成员图鉴"><i data-i="book"></i><span>成员图鉴</span></a>
+    <a href="#ranking" data-nav="ranking" aria-label="伙伴排行" title="伙伴排行"><i data-i="trophy"></i><span>伙伴排行</span></a>
+    <a href="#office" data-nav="office" aria-label="桌宠小剧场" title="桌宠小剧场"><i data-i="paw"></i><span>桌宠小剧场</span></a>
+    <div class="group">用量与费用</div>
+    <a href="#models" data-nav="models" aria-label="用量明细" title="用量明细"><i data-i="chart"></i><span>用量明细</span></a>
+    <a href="#ledger" data-nav="ledger" aria-label="费用账本" title="费用账本"><i data-i="cost"></i><span>费用账本</span></a>
+    <a href="#pricing" data-nav="pricing" aria-label="模型价格" title="模型价格"><i data-i="label"></i><span>模型价格</span></a>
+    <a href="#sources" data-nav="sources" aria-label="我的工具" title="我的工具"><i data-i="layers"></i><span>我的工具</span></a>
+  </nav>
+  <div id="decor"></div>
+  <div id="prefs"><a href="#settings" data-nav="settings" aria-label="偏好设置" title="偏好设置"><i data-i="flower"></i><span>偏好设置</span></a></div>
+</aside>
+<main><div id="status" role="status"></div><div id="welcome"></div><section class="heading"><div><div class="heading-context" id="date-heading"></div><h1 id="page-title">使用概览</h1></div><div class="controls"><label class="date-select"><i data-i="calendar"></i><select id="range" aria-label="统计时间范围"><option value="today" selected>今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">选择日期</option></select><i data-i="chevron"></i></label><input id="custom-day" type="date" aria-label="统计日期" hidden><button id="refresh" aria-label="刷新"><i data-i="refresh"></i><span>刷新</span></button></div></section>
+<div id="content" aria-busy="true"><div class="loading">正在读取本机用量记录…</div></div><footer><span><img src="/mark.svg" width="16" height="16" alt="">伴工室 · StarMates</span><span id="sync-status">正在读取记录</span></footer></main></div>
+<dialog id="billing-dialog"><form id="billing-form"><div class="dialog-title"><h2>费用设置</h2><button type="button" id="close-dialog" class="icon-button" aria-label="关闭"><i data-i="close"></i></button></div><div class="seg large"><button type="button" data-btab="rate">模型单价</button><button type="button" data-btab="bill">登记实付</button></div><div id="form-fields"></div><p id="form-status" role="status"></p><button type="submit" class="primary">保存</button></form></dialog>
+<dialog id="profile" aria-labelledby="profile-name">
+  <button class="profile-close" aria-label="关闭档案" autofocus><i data-i="close"></i></button>
+  <div class="profile-sheet"></div>
+  <div class="profile-nav">
+    <button data-step="-1"><i data-i="arrow"></i>上一位</button>
+    <span aria-live="polite"></span>
+    <button data-step="1">下一位<i data-i="arrow"></i></button>
+  </div>
+</dialog>
 <script type="module" src="/app.js"></script></body></html>
