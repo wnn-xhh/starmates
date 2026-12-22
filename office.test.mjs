@@ -186,3 +186,82 @@ test('watch nested JSONL, ignore history and assemble split writes',async t=>{
   for(let i=0;i<40&&!events.length;i++)await delay(50);
   assert.deepEqual(events.map(e=>e.model),['gpt-6.3']);
 });
+
+test('WorkBuddy follows the provider model during reasoning and tools, ignoring stale completion',()=>{
+  const state={},o=new Office();
+  const send=(e,at)=>{
+    const event=decode(e,'WorkBuddy',state);
+    if(event)o.event({...event,key:'WorkBuddy:'+state.session},base+at);
+  };
+  send({type:'message',role:'user',sessionId:'session',providerData:{conversationRequestId:'turn'}},0);
+  send({type:'reasoning',providerData:{conversationRequestId:'turn',model:'deepseek-v4.1-flash',requestModelId:'balanced-model'}},34000);
+  assert.equal(o.count('intern'),0);
+  assert.equal(o.snapshot(base+80000).pets[0].status,'work');
+  send({type:'function_call'},81000);
+  send({type:'function_call_result'},82000);
+  send({type:'acp-terminal-state',rootRequestId:'old',stopReason:'end_turn'},83000);
+  assert.equal(o.count('deepseek'),1);
+  send({type:'acp-terminal-state',rootRequestId:'turn',stopReason:'end_turn'},84000);
+  send({type:'message',role:'assistant',providerData:{conversationRequestId:'turn',rawUsage:{}}},85000);
+  assert.equal(o.tasks.size,0);
+  assert.equal(o.snapshot(base+85000).pets[0].action,'done');
+});
+
+test('WorkBuddy reads numeric timestamps and closes a session even when the terminal line lacks a session ID',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-wb-'));
+  const file=path.join(dir,'run.jsonl'),events=[];
+  const append=e=>fs.appendFile(file,JSON.stringify({timestamp:Date.now(),...e})+'\n');
+  await append({timestamp:Date.now()-5000,type:'reasoning',sessionId:'session',providerData:{model:'hy4'}});
+  await append({timestamp:Date.now()-4000,type:'acp-terminal-state',stopReason:'end_turn'});
+  const stop=watchActivity(e=>events.push(e),[[dir,'WorkBuddy']]);
+  t.after(async()=>{stop();await fs.rm(dir,{force:true,recursive:true});});
+  await delay(180);
+  assert.equal(events.length,0);
+  await append({type:'message',role:'user',sessionId:'session',providerData:{conversationRequestId:'new'}});
+  await append({type:'reasoning',providerData:{model:'gemini-4-neon',conversationRequestId:'new'}});
+  await append({type:'acp-terminal-state',requestId:'new',stopReason:'cancelled'});
+  for(let i=0;i<50&&events.length<3;i++)await delay(50);
+  assert.deepEqual(events.map(e=>e.kind),['start','activity','stop']);
+  assert.equal(events[1].model,'gemini-4-neon');
+  assert.ok(events.every(e=>e.key==='WorkBuddy:session'));
+});
+
+test('Gemini and WorkBuddy stay visible through long generations but cannot stay busy forever',()=>{
+  const o=new Office();
+  for(const [source,model] of [['Antigravity','gemini-helium'],['WorkBuddy','hy4']])
+    o.event({key:source,source,model,kind:'activity',running:true},base);
+  for(let s=10;s<=110;s+=10){
+    const {pets}=o.snapshot(base+s*1000);
+    assert.deepEqual(pets.map(p=>p.status),['work','work']);
+    assert.deepEqual(pets.map(p=>p.sources[0]),['Antigravity','WorkBuddy']);
+  }
+  assert.equal(o.snapshot(base+121000).pets[0].status,'wait');
+  assert.equal(o.snapshot(base+146000).pets[0].status,'idle');
+});
+
+test('idle companions can be fixed independently and never mask real work',()=>{
+  const o=new Office(preferences({idleFirst:'claude',idleSecond:'gemini',idlePetCount:2}));
+  assert.deepEqual(o.snapshot(base).pets.map(p=>p.id),['claude','gemini']);
+  o.event(start('live','gpt-4o'),base+100);
+  assert.deepEqual(o.snapshot(base+1000).pets.map(p=>p.id),['gpt']);
+  o.event(end('live'),base+1500);
+  assert.deepEqual(o.snapshot(base+50000).pets.map(p=>p.id),['claude','gemini']);
+  o.settings.idleFirst='';o.settings.idleSecond=o.shift[0];
+  const ids=o.snapshot(base+51000).pets.map(p=>p.id);
+  assert.equal(ids[1],o.shift[0]);assert.notEqual(ids[0],ids[1]);
+  o.settings.idleFirst='intern';o.settings.idlePetCount=1;
+  assert.equal(o.snapshot(base+170000).pets[0].id,'intern');
+  assert.throws(()=>preferences({idleFirst:'constructor'}));
+  assert.throws(()=>preferences({idleSecond:['claude']}));
+});
+
+test('paging keeps the current position, clamps on shrink and resets after filtering',async()=>{
+  const {paginate,changePage}=await import('./public/paging.js');
+  const items=Array.from({length:21},(_,i)=>i);
+  assert.equal(paginate('test',items,['a']).rows.length,10);
+  changePage('test',3);
+  assert.deepEqual(paginate('test',items,['a']).rows,[20]);
+  assert.equal(paginate('test',items.slice(0,17),['a']).offset,10);
+  assert.equal(paginate('test',items,['b']).offset,0);
+  assert.equal(paginate('test',[],['c']).controls,'');
+});

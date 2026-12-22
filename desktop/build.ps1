@@ -59,7 +59,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
-    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png')) {
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png','paging.js')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
     }
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

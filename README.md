@@ -8,7 +8,7 @@
 
 感谢 [ZipZipPipe](https://www.pixiv.net/users/18604994) 创作的 [AI 娘系列](https://www.pixiv.net/artworks/148186519)。DeepSeek 鲸鱼娘的原设作者是 [上善无形（上善）](https://www.bilibili.com/opus/1231977657712771073)，[ZipZipPipe](https://t.bilibili.com/1231980045693616162) 在此基础上创作了 DeepSeek 女仆鲸鱼娘。
 
-本地角色包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。仓库和安装包不包含社区原画及对应的本地改绘素材。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
+本地角色包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。下方截图展示了部分改绘效果，社区原画和角色包均未随源码或安装包分发。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
 
 StarMates 在本机统计 AI 用量。打开桌面软件或浏览器，就能按天、按工具、按模型查看 Token 消耗、缓存命中率和预估费用，支持人民币和美元。采集服务只监听本机，无需填写 API Key。
 
@@ -20,9 +20,9 @@ StarMates 在本机统计 AI 用量。打开桌面软件或浏览器，就能按
 
 ## 界面截图
 
-以下截图使用示例记录和内置角色。单独安装角色包后可以显示对应的立绘、Q 版形象和逐帧动作。
+以下用量和费用均为模拟数据。截图展示了安装[本地角色包](docs/deskmates.md#可选的本地角色包)后的效果，默认安装使用内置简版形象。
 
-![我的工位，展示近七天的用量趋势、伙伴排行和当前状态](docs/screenshots/overview.png)
+![我的工位，展示 DeepSeek 人物立绘、近 7 天的小记、用量趋势和伙伴排行](docs/screenshots/overview.png)
 
 点击每日明细中的日期，可继续查看当天各模型的用量。
 

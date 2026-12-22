@@ -1,3 +1,4 @@
+import {paginate,changePage} from './paging.js';
 import {icon} from './icons.js';
 import {mountOffice} from './office.js';
 import {short, sum, trend, donut, palette, escapeText as esc} from './charts.js';
@@ -22,7 +23,19 @@ function rate(r){const input=r.input+r.read+r.write;return input?r.read/input*10
 const pct=n=>n==null?'—':n.toFixed(1)+'%';
 const route=()=>['models','sources','ledger','pricing','ranking','office','crew','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
 const currentRecords=()=>data?.records||[];
-const office=mountOffice({render,route,estimate,money,records:currentRecords,reload});
+let toastTimer;
+function toast(msg){
+  const el=$('#toast');
+  if(!el)return;
+  el.textContent=msg;
+  el.hidden=false;
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{el.classList.remove('show');el.hidden=true;},2400);
+}
+const office=mountOffice({render,route,estimate,money,records:currentRecords,reload,toast});
 const currencyControl=document.createElement('div');
 currencyControl.className='seg currency-switch';currencyControl.setAttribute('role','group');currencyControl.setAttribute('aria-label','显示货币');
 currencyControl.innerHTML='<button data-currency="USD" aria-label="以美元查看">$ USD</button><button data-currency="CNY" aria-label="以人民币查看">¥ CNY</button>';
@@ -99,19 +112,38 @@ function summarize(home=false){
   buckets.forEach(b=>{b.inputTotal=b.input+b.read+b.write;b.total=sum(b);});
   return {...p,total,models,days,buckets,cost,charges,missing:models.filter(m=>m.missing).length,paid:!agent&&bills.length?bills.reduce((a,b)=>a+b,0):null};
 }
+function tableScope(){
+  return [route(),$('#range').value,selectedDay.value,agentFilter.value];
+}
 function overview(s){
+  const days=homePeriod==='today'?'今天':'近 7 天';
   const fee=s.cost==null?chargesText(s.charges)||'待定价':money(s.cost);
-  const detailLink=(key,label,value)=>`<a href="#${key}" data-summary="${key}"><small>${label}</small><b>${value}</b></a>`;
-  return `<div class="duo"><article class="panel compare">
-    <div class="line"><h2>${icon('chart')}用量概览</h2><div class="seg">
+  const partial=s.missing&&s.cost!=null;
+  const note=(key,ic,label,value,caption,tip='')=>`<a class="note" href="#${key}" data-summary="${key}"${tip?` title="${esc(tip)}"`:''}>
+    <span>${icon(ic)}${label}</span><b>${value}</b><small>${caption}</small></a>`;
+  const log=office.diary(s.start,s.end);
+  const hours=Math.floor(log.minutes/60),mins=log.minutes%60;
+  const elapsed=hours?`${hours}<em> 小时 </em>${mins}<em> 分</em>`:`${mins}<em> 分钟</em>`;
+  const peak=[...s.buckets].sort((a,b)=>b.requests-a.requests)[0];
+  const busy=peak?.requests?`${peak.label}${s.single?' 这小时':' 这天'}最忙`:'等你开启第一次对话';
+  return `<section class="journal">
+    <div class="line"><h2>${icon('book')}${days}的小记</h2><div class="journal-tools"><div class="seg">
       <button data-period="today" aria-pressed="${homePeriod==='today'}">今天</button>
       <button data-period="7" aria-pressed="${homePeriod==='7'}">近 7 天</button>
-    </div></div>
-    <div class="totals">
-      ${detailLink('models','总用量 <em>Token</em>',short(sum(s.total),2))}
-      ${detailLink('models','使用次数',nf(s.total.requests)+'<small> 次</small>')}
-      ${detailLink('ledger',(s.cost==null&&chargesText(s.charges)?'工具记录的费用':'预计费用')+(s.missing&&s.cost!=null?'（部分）':''),esc(fee))}
+    </div><div class="seg" role="group" aria-label="切换币种">
+      <button data-currency="CNY" aria-pressed="${currency==='CNY'}" title="切换为人民币">¥</button>
+      <button data-currency="USD" aria-pressed="${currency==='USD'}" title="切换为美元">$</button>
+    </div><button class="icon-pill" data-home-refresh aria-label="刷新本机记录" title="刷新本机记录">${icon('refresh')}</button></div></div>
+    <div class="notes">
+      ${note('crew','team','一起开工',log.count+'<em> 位伙伴</em>',log.leader?esc(log.leader)+' 帮忙最多':'伙伴们都准备好了')}
+      ${note('models','magic','帮了多少忙',nf(s.total.requests)+'<em> 次</em>',busy,'共 '+nf(sum(s.total))+' Token')}
+      ${note('ledger','cost',s.cost==null&&chargesText(s.charges)?'工具记录费用':'预计花费',esc(fee),partial?'仅含已知单价的部分':'实际付款看费用账本')}
+      ${note('models','clock','忙了多久（约）',elapsed,'同一分钟只算一次')}
     </div>
+  </section>
+  <div class="duo"><article class="panel compare">
+    <div class="line"><h2>${icon('chart')}忙碌足迹</h2>
+    <a href="#models" data-summary="models" class="more">共 ${short(sum(s.total),2)} Token ${icon('right')}</a></div>
     <div class="chart-body">${trend(s.buckets,'overview')}</div>
   </article>${office.highlights(s.start,s.end,homePeriod)}</div>
   ${office.working()}`;
@@ -121,16 +153,16 @@ function kpis(s){
   const v=sum(s.total),hit=rate(s.total),speed=v/s.minutes;
   const reported=chargesText(s.charges);
   const useReported=!!reported&&s.cost==null;
-  const fee=useReported?reported:s.cost==null?'未设价格':money(s.cost);
+  const fee=useReported?reported:s.cost==null?'待定价':money(s.cost);
   return '<section class="metrics"><article class="hero metric"><div class="hero-text">'+cardLabel('总用量 · Token','layers')+'<div class="big hero-value" title="'+nf(v)+'">'+short(v,2)+'</div><div class="hero-foot"><span class="glow-dot"></span>'+nf(s.total.requests)+' 次使用</div></div></article>'+
-    '<article class="metric expense">'+cardLabel(useReported?'工具记录的费用':s.missing&&s.cost!=null?'预估费用（部分）':'预估费用','cost')+'<div class="big '+(s.cost==null?'unknown':'')+(useReported?' reported':'')+'">'+esc(fee)+'</div><button class="metric-foot link" data-action="billing">'+(s.paid!=null?'已登记实付 '+money(s.paid):useReported?'仅统计有费用的记录':s.missing?s.missing+' 个模型未设价格':'费用设置')+icon('arrow')+'</button></article>'+
+    '<article class="metric expense">'+cardLabel(useReported?'工具记录的费用':s.missing&&s.cost!=null?'预估费用（部分）':'预估费用','cost')+'<div class="big '+(s.cost==null?'unknown':'')+(useReported?' reported':'')+'">'+esc(fee)+'</div><button class="metric-foot link" data-action="billing">'+(s.paid!=null?'已登记实付 '+money(s.paid):useReported?'仅统计有费用的记录':s.missing?s.missing+' 个模型待定价':'费用设置')+icon('arrow')+'</button></article>'+
     '<article class="metric">'+cardLabel('平均每分钟','speed')+'<div class="big">'+short(speed,1)+'</div><div class="metric-foot">Token / 分钟</div><div class="sparkbars" aria-hidden="true">'+s.buckets.map(b=>'<b style="height:'+Math.max(5,sum(b)/Math.max(1,...s.buckets.map(sum))*100)+'%"></b>').join('')+'</div></article>'+
-    '<article class="metric">'+cardLabel('重复利用的输入','target')+'<div class="big">'+(hit==null?'—':hit.toFixed(1)+'<small>%</small>')+'</div><div class="metric-foot">重复使用 '+short(s.total.read)+' Token</div><div class="mini-track" aria-hidden="true"><b style="width:'+(hit||0)+'%"></b></div></article></section>';
+    '<article class="metric">'+cardLabel('缓存命中率','target')+'<div class="big">'+(hit==null?'—':hit.toFixed(1)+'<small>%</small>')+'</div><div class="metric-foot">复用缓存 '+short(s.total.read)+' Token</div><div class="mini-track" aria-hidden="true"><b style="width:'+(hit||0)+'%"></b></div></article></section>';
 }
 function panelTitle(ic,title){return '<h2>'+icon(ic)+title+'</h2>';}
 function expenseSummary(s){
   const items=[
-    ['按单价估算',s.cost==null?'未设价格':money(s.cost),s.missing?s.missing+' 个模型尚有未估算用量':'按官网或自定义单价','cost'],
+    ['按单价估算',s.cost==null?'待定价':money(s.cost),s.missing?s.missing+' 个模型尚有待定价用量':'按官网或自定义单价','cost'],
     ['工具记录费用',chargesText(s.charges)||'—','仅含工具提供金额或积分的记录','terminal'],
     ['已登记实付',s.paid==null?'—':money(s.paid),agentFilter.value?'切换至全部工具查看全机账单':'按账单日期汇总','calendar']
   ];
@@ -146,16 +178,18 @@ function graphs(s){
 function modelTable(s,full){
   let rows=s.models.filter(m=>m.model.toLowerCase().includes(full?search.toLowerCase():''));
   if(full)rows.sort((a,b)=>sort==='tokens'?sum(b)-sum(a):sort==='requests'?b.requests-a.requests:(b.cost??-1)-(a.cost??-1));
-  return '<div class="table-scroll"><table><thead><tr><th>模型名称</th><th>总用量</th><th>'+(full?'新输入':'输入 Token')+'</th>'+(full?'<th>读取缓存</th><th>写入缓存</th>':'')+'<th>输出 Token</th>'+(full?'<th>Token / 分钟</th>':'')+'<th>复用比例</th><th>使用次数</th><th>按单价估算</th><th>工具记录的费用</th></tr></thead><tbody>'+
-    (rows.length?rows.map(m=>'<tr><td>'+office.modelButton(m.model,[...m.sources].join(' / '))+'</td><td class="strong" title="'+nf(sum(m))+'">'+short(sum(m),2)+'</td><td>'+short(full?m.input:m.input+m.read+m.write,2)+'</td>'+(full?'<td>'+short(m.read,2)+'</td><td>'+short(m.write,2)+'</td>':'')+'<td>'+short(m.output,2)+'</td>'+(full?'<td>'+short(sum(m)/s.minutes,2)+'</td>':'')+'<td><span class="hit">'+pct(rate(m))+'</span></td><td>'+nf(m.requests)+'</td><td>'+(m.cost==null?'<button class="plain-link" data-price="'+esc(m.model)+'">未设价格</button>':money(m.cost)+(m.missing?'（部分）':''))+'</td><td>'+esc(chargesText(m.charges)||'—')+'</td></tr>').join(''):'<tr><td colspan="9" class="empty">'+(search&&full?'没有匹配的模型':'此时段没有用量记录')+'</td></tr>')+'</tbody></table></div>';
+  const page=paginate('models',rows,[...tableScope(),search,sort]);
+  return '<div class="table-scroll"><table><thead><tr><th>模型名称</th><th>总用量</th><th>'+(full?'新输入':'输入 Token')+'</th>'+(full?'<th>读取缓存</th><th>写入缓存</th>':'')+'<th>输出 Token</th>'+(full?'<th>Token / 分钟</th>':'')+'<th>缓存命中率</th><th>使用次数</th><th>按单价估算</th><th>工具记录的费用</th></tr></thead><tbody>'+
+    (rows.length?page.rows.map(m=>'<tr><td>'+office.modelButton(m.model,[...m.sources].join(' / '))+'</td><td class="strong" title="'+nf(sum(m))+'">'+short(sum(m),2)+'</td><td>'+short(full?m.input:m.input+m.read+m.write,2)+'</td>'+(full?'<td>'+short(m.read,2)+'</td><td>'+short(m.write,2)+'</td>':'')+'<td>'+short(m.output,2)+'</td>'+(full?'<td>'+short(sum(m)/s.minutes,2)+'</td>':'')+'<td><span class="hit">'+pct(rate(m))+'</span></td><td>'+nf(m.requests)+'</td><td>'+(m.cost==null?'<button class="plain-link" data-price="'+esc(m.model)+'">待定价</button>':money(m.cost)+(m.missing?'（部分）':''))+'</td><td>'+esc(chargesText(m.charges)||'—')+'</td></tr>').join(''):'<tr><td colspan="11" class="empty">'+(search&&full?'没有匹配的模型':'此时段还没有用量记录')+'</td></tr>')+'</tbody></table></div>'+page.controls;
 }
 function dayTable(s){
-  return '<div class="table-scroll"><table><thead><tr><th>日期</th><th>总用量</th><th>使用次数</th><th>输入复用比例</th><th>预估费用</th><th>工具记录的费用</th><th>全机登记实付</th></tr></thead><tbody>'+[...s.days].reverse().map(d=>'<tr><td><button class="plain-link" data-day="'+d.day+'">'+d.day+'</button></td><td class="strong">'+nf(sum(d))+'</td><td>'+nf(d.requests)+'</td><td>'+pct(rate(d))+'</td><td>'+(d.unknown?(d.priced?money(d.cost)+'（部分）':'未设价格'):money(d.cost))+'</td><td>'+esc(chargesText(d.charges)||'—')+'</td><td>'+(Object.hasOwn(data.billing.bills,d.day)?money(data.billing.bills[d.day]):'—')+'</td></tr>').join('')+'</tbody></table></div>';
+  const page=paginate('days',[...s.days].reverse(),tableScope());
+  return '<div class="table-scroll"><table><thead><tr><th>日期</th><th>总用量</th><th>使用次数</th><th>缓存命中率</th><th>预估费用</th><th>工具记录的费用</th><th>全机登记实付</th></tr></thead><tbody>'+page.rows.map(d=>'<tr><td><button class="plain-link" data-day="'+d.day+'">'+d.day+'</button></td><td class="strong">'+nf(sum(d))+'</td><td>'+nf(d.requests)+'</td><td>'+pct(rate(d))+'</td><td>'+(d.unknown?(d.priced?money(d.cost)+'（部分）':'待定价'):money(d.cost))+'</td><td>'+esc(chargesText(d.charges)||'—')+'</td><td>'+(Object.hasOwn(data.billing.bills,d.day)?money(data.billing.bills[d.day]):'—')+'</td></tr>').join('')+'</tbody></table></div>'+page.controls;
 }
 function details(s,full){
   const isDay=detail==='days';
   return '<article class="panel detail-panel"><div class="panel-heading">'+panelTitle('list',isDay?'每日明细':'模型用量明细')+'<div class="table-tools"><div class="seg"><button data-detail="models" aria-pressed="'+!isDay+'">按模型</button><button data-detail="days" aria-pressed="'+isDay+'">按天</button></div>'+(full?'':'<a class="view-all" href="#models" aria-label="查看全部明细">'+icon('arrow')+'</a>')+'</div></div>'+
-    (full&&!isDay?'<div class="filters"><label>'+icon('search')+'<input id="search" placeholder="搜索模型" aria-label="搜索模型" value="'+esc(search)+'"></label><select id="sort" aria-label="排序"><option value="tokens">按用量排序</option><option value="requests">按使用次数排序</option><option value="cost">按预估费用排序</option></select></div>':'')+
+    (full&&!isDay?'<div class="filters"><label class="search-box">'+icon('search')+'<input id="search" placeholder="搜索模型（按 / 聚焦）" aria-label="搜索模型" value="'+esc(search)+'">'+(search?'<button type="button" class="clear-search" data-clear-search="search" aria-label="清空搜索">×</button>':'')+'</label><select id="sort" aria-label="排序"><option value="tokens">按用量排序</option><option value="requests">按使用次数排序</option><option value="cost">按预估费用排序</option></select></div>':'')+
     '<div id="table-area">'+(isDay?dayTable(s):modelTable(s,full))+'</div></article>';
 }
 function sources(){
@@ -165,14 +199,15 @@ function sources(){
     return {...source,total,charges};
   }).sort((a,b)=>sum(b.total)-sum(a.total)||a.name.localeCompare(b.name));
   const counted=agents.filter(a=>sum(a.total)>0).length;
-  const rows=agents.map(a=>{
+  const page=paginate('sources',agents);
+  const rows=page.rows.map(a=>{
     const measured=sum(a.total)>0, issues=a.errors||a.invalid;
     const activity=Object.entries(a.activities||{}).map(([k,v])=>nf(v)+' 条'+k).join('，');
     const status=issues?'部分记录不可读':measured?'已有用量':activity?'仅活动记录':'已发现';
     const note=[activity,a.shared?a.shared+' 条与 MiniMax Agent 共享，总览已去重':'',!measured&&!activity?'还没有每次使用的详细记录':''].filter(Boolean).join(' · ');
     return '<tr><td><div class="model-id"><span class="model-icon">'+icon(measured?'terminal':'monitor')+'</span><div><strong>'+esc(a.name)+'</strong><small>'+esc(a.location||'用量日志')+'</small></div></div></td><td><span class="source-state '+(measured?'measured':'')+'">'+status+'</span></td><td>'+a.files+'</td><td class="strong">'+(measured?nf(sum(a.total)):'—')+'</td><td>'+esc(chargesText(a.charges)||'—')+'</td><td class="coverage">'+esc(note||'可按模型和日期查看')+'</td><td>'+(measured?'<button class="plain-link" data-agent="'+esc(a.name)+'">查看用量 '+icon('arrow')+'</button>':'—')+'</td></tr>';
   }).join('');
-  return '<article class="panel detail-panel"><div class="panel-heading">'+panelTitle('database','本机工具')+'<span class="muted">发现 '+agents.length+' 个工具 · '+counted+' 个有 Token 记录 · 全部时间</span></div><div class="table-scroll"><table class="sources-table"><thead><tr><th>工具名称 / 检测位置</th><th>记录状态</th><th>数据文件</th><th>历史 Token</th><th>工具记录的费用</th><th>统计说明</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></article>'+
+  return '<article class="panel detail-panel"><div class="panel-heading">'+panelTitle('database','本机工具')+'<span class="muted">发现 '+agents.length+' 个工具 · '+counted+' 个有 Token 记录 · 全部时间</span></div><div class="table-scroll"><table class="sources-table"><thead><tr><th>工具名称 / 检测位置</th><th>记录状态</th><th>数据文件</th><th>历史 Token</th><th>工具记录的费用</th><th>统计说明</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'+page.controls+'</article>'+
     '<article class="panel definitions"><div class="panel-heading">'+panelTitle('sliders','怎么算的？')+'<button data-action="billing">'+icon('cost')+'费用设置</button></div><dl><div><dt>查找工具</dt><dd>在这台电脑上查找已安装的 AI 工具和使用记录。每分钟更新一次，也可以点「刷新」立即查看。</dd></div><div><dt>输入复用比例</dt><dd>输入内容中，直接重复利用已有内容的比例。每分钟用量按所选时段已过去的分钟数计算。</dd></div><div><dt>费用来源</dt><dd>用官网价格或你填写的单价估算费用。切换币种只改变显示，登记的实付金额始终以人民币保存，积分另算。</dd></div><div><dt>重复记录</dt><dd>如果 MiniMax Agent 通过 OpenCode 完成一次任务，两个工具下都能看到这条记录。合计时只算一次。</dd></div></dl></article>';
 }
 function modelNames(){
@@ -221,10 +256,13 @@ function priceRows(){
     for(const name of catalogNames().sort())if(!seen.has(name.toLowerCase()))names.push(name);
   }
   const query=priceQuery.trim().toLowerCase().replace(/\s+/g,'-');
-  const rows=names.map(name=>{
+  const matches=names.filter(name=>{
     const provider=officialPrice(name)?.provider||'';
-    if(priceFilter!=='all'&&priceFilter!=='local'&&provider!==priceFilter)return '';
-    if(!name.toLowerCase().replace(/\s+/g,'-').includes(query)&&!provider.toLowerCase().includes(query))return '';
+    if(priceFilter!=='all'&&priceFilter!=='local'&&provider!==priceFilter)return false;
+    return name.toLowerCase().replace(/\s+/g,'-').includes(query)||provider.toLowerCase().includes(query);
+  });
+  const page=paginate('prices',matches,[priceFilter,query]);
+  const rows=page.rows.map(name=>{
     const p=officialPrice(name),custom=Object.hasOwn(data.billing.rates,name);
     const tiers=p?.tiers.length?p.tiers:[{label:p?'渠道计费':'待核实'}];
     const source=data.prices.sources.find(s=>s.provider===p?.provider);
@@ -234,17 +272,17 @@ function priceRows(){
       '<td>'+esc(t.label)+'</td>'+priceColumns.map(([k])=>'<td>'+(t[k]==null?'—':money(t[k],p.currency,true))+'</td>').join('')+
       (i?'':'<td rowspan="'+tiers.length+'" class="price-note">'+esc(p?.note||(p?'按实际用量收费。':'可补充自定义单价。'))+'</td><td rowspan="'+tiers.length+'">'+action+'</td>')+'</tr>').join('');
   }).join('');
-  return rows||'<tr><td colspan="8">当前条件下没有匹配的模型。</td></tr>';
+  return '<div class="table-scroll"><table class="price-table"><thead><tr><th>模型 / 官方来源</th><th>计费条件</th>'+priceColumns.map(([,v])=>'<th>'+v+'</th>').join('')+'<th>适用说明</th><th></th></tr></thead><tbody>'+
+    (rows||'<tr><td colspan="8">当前条件下没有匹配的模型。</td></tr>')+'</tbody></table></div>'+page.controls;
 }
 function pricingPage(){
   const filters=[['all','全部模型'],['local','本机模型'],...data.prices.sources.map(s=>[s.provider,s.provider==='Google'?'Google · Gemini':s.provider])];
   const options=filters.map(([value,label])=>'<option value="'+esc(value)+'" '+(value===priceFilter?'selected':'')+'>'+esc(label)+'</option>').join('');
   return priceSyncPanel()+'<article class="panel"><div class="panel-heading">'+panelTitle('sliders','官网单价')+'</div>'+
-    '<div class="filters"><label>'+icon('search')+'<input id="price-search" type="search" placeholder="搜索模型或厂商" aria-label="搜索模型或厂商" value="'+esc(priceQuery)+'"></label>'+
+    '<div class="filters"><label class="search-box">'+icon('search')+'<input id="price-search" type="search" placeholder="搜索模型或厂商（按 / 聚焦）" aria-label="搜索模型或厂商" value="'+esc(priceQuery)+'">'+(priceQuery?'<button type="button" class="clear-search" data-clear-search="price-search" aria-label="清空搜索">×</button>':'')+'</label>'+
     '<select id="price-filter" aria-label="查看定价目录">'+options+'</select></div>'+
     '<p class="pricing-intro">每百万 Token · '+currency+'。历史用量按当前单价估算，自定义单价优先。</p>'+
-    '<div class="table-scroll"><table class="price-table"><thead><tr><th>模型 / 官方来源</th><th>计费条件</th>'+priceColumns.map(([,v])=>'<th>'+v+'</th>').join('')+'<th>适用说明</th><th></th></tr></thead><tbody>'+
-    priceRows()+'</tbody></table></div></article>';
+    '<div id="price-area">'+priceRows()+'</div></article>';
 }
 const chartResize=new ResizeObserver(entries=>{
   for(const {target,contentRect} of entries){
@@ -264,7 +302,7 @@ function render(){
   document.body.dataset.page=page;
   $('.heading').hidden=page==='overview';
   office.shell();
-  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',models:'Token 是 AI 处理文字等内容时使用的计量单位'})[page]||'';
+  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',models:'按本机真实调用汇总，点模型名可查看对应伙伴',ledger:'按官网或自定义单价估算，实际支出可按日登记'})[page]||'';
   $('.date-select').hidden=hideFilters;selectedDay.hidden=hideFilters||$('#range').value!=='custom';
   agentFilter.hidden=hideFilters||!data;
   for(const b of currencyControl.children)b.setAttribute('aria-pressed',String(b.dataset.currency===currency));
@@ -287,9 +325,14 @@ function render(){
   active=summarize(page==='overview');bins=active.buckets;
   chartResize.disconnect();
   if(page==='ledger'){
-    const note='按用量和单价估算费用。工具记录的费用可能不同，实际支付的金额可以按天登记。';
-    $('#content').innerHTML='<p class="ledger-note">'+note+'</p>'+expenseSummary(active)+details(active,true);
+    $('#content').innerHTML=expenseSummary(active)+details(active,true);
   }else $('#content').innerHTML=page==='pricing'?pricingPage():page==='sources'?sources():page==='models'?kpis(active)+graphs(active)+details(active,true):overview(active);
+  if(page==='models'&&active.models.length){
+    $('#date-heading').textContent=`共统计 ${measured.size} 个本机工具 · ${active.models.length} 个模型${active.missing?` · ${active.missing} 项待定价`:''}`;
+  }
+  if(['models','ledger'].includes(page)&&agentFilter.value){
+    $('#content').insertAdjacentHTML('afterbegin','<div class="active-filter"><span>正在只看工具：<strong>'+esc(agentFilter.value)+'</strong></span><button type="button" data-clear-agent aria-label="取消工具筛选">查看全部 ×</button></div>');
+  }
   if(page==='models'&&agentFilter.value&&!active.models.length){
     const last=currentRecords().findLast(r=>matchesAgent(r,agentFilter.value)&&sum(r)>0);
     if(last){
@@ -313,7 +356,7 @@ async function reload(manual=false){
     clearTimeout(pricePoll);
     if(data.prices.updating)pricePoll=setTimeout(()=>reload(),3000);
     if(!['office','settings'].includes(route())||!$('#office-form')||manual)render();
-    if(manual)office.sync();
+    if(manual){office.sync();toast('已刷新最新本机记录');}
     $('#sync-status').innerHTML=fxNote()+'　·　最近同步 '+time(data.updated);
     $('#status').textContent=data.sources.some(s=>s.errors||s.invalid)?'部分记录没能读到，可以去「我的工具」查看。':'';
   }
@@ -361,22 +404,39 @@ function billing(model){
 $('#billing-form').addEventListener('submit',async e=>{
   e.preventDefault();const form=e.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;
   const edit=tab==='rate'?{kind:'rate',model:$('#price-model').value,value:Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]))}:{kind:'bill',date:$('#bill-date').value,value:$('#bill-value').value===''?null:Number($('#bill-value').value)};
-  try{const res=await fetch('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(edit)});if(!res.ok)throw Error();data.billing=await res.json();$('#billing-dialog').close();render();}
+  try{const res=await fetch('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(edit)});if(!res.ok)throw Error();data.billing=await res.json();$('#billing-dialog').close();render();toast(tab==='rate'?'自定义单价已保存':'当日实付已记好');}
   catch{$('#form-status').textContent='保存失败，请重试。';}finally{button.disabled=false;}
 });
+$('#billing-dialog').addEventListener('click',e=>{if(e.target===e.currentTarget)e.currentTarget.close();});
 document.addEventListener('click',e=>{
-  if(e.target.closest('[data-summary]')){
+  if(e.target.closest('[data-summary=models],[data-summary=ledger]')){
     agentFilter.value='';$('#range').value=homePeriod;detail='models';search='';
   }
   const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.list){
+    const key=b.dataset.list;
+    changePage(key,Number(b.dataset.jump));
+    render();
+    const pager=document.querySelector('[data-pager="'+key+'"]');
+    const top=pager?.previousElementSibling;
+    if(top)top.scrollIntoView({block:'start'});
+    return;
+  }
   if(b.dataset.period){homePeriod=b.dataset.period;render();}
+  else if(b.hasAttribute('data-home-refresh')){reload(true);}
+  else if(b.hasAttribute('data-clear-agent')){agentFilter.value='';render();toast('已恢复查看全部工具');}
+  else if(b.dataset.clearSearch){
+    const id=b.dataset.clearSearch;
+    if(id==='search'){search='';render();$('#search')?.focus();}
+    if(id==='price-search'){priceQuery='';render();$('#price-search')?.focus();}
+  }
   else if(b.dataset.currency){
     currency=b.dataset.currency;localStorage.setItem('starmates.currency',currency);render();
   }else if(b.id==='clear-rate'){
     const name=$('#price-model').value;
     b.disabled=true;
     fetch('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'rate',model:name,value:null})})
-      .then(async res=>{if(!res.ok)throw Error();data.billing=await res.json();formFields(name);render();})
+      .then(async res=>{if(!res.ok)throw Error();data.billing=await res.json();formFields(name);render();toast('已恢复官网单价');})
       .catch(()=>{b.disabled=false;$('#form-status').textContent='移除失败，请重试。';});
   }else if(b.id==='close-dialog')$('#billing-dialog').close();
   else if(b.id==='refresh'||b.id==='retry')reload(true);
@@ -399,8 +459,15 @@ document.addEventListener('change',e=>{
   if(e.target.id==='sort'){sort=e.target.value;render();}
 });
 document.addEventListener('input',e=>{
-  if(e.target.id==='price-search'){priceQuery=e.target.value;$('.price-table tbody').innerHTML=priceRows();}
-  if(e.target.id==='search'){search=e.target.value;$('#table-area').innerHTML=modelTable(active,true);}});
+  if(e.target.id==='price-search'){priceQuery=e.target.value;$('#price-area').innerHTML=priceRows();syncClearBtn(e.target);}
+  if(e.target.id==='search'){search=e.target.value;$('#table-area').innerHTML=modelTable(active,true);syncClearBtn(e.target);}});
+function syncClearBtn(input){
+  const box=input.closest('.search-box');if(!box)return;
+  let btn=box.querySelector('.clear-search');
+  if(input.value&&!btn){
+    btn=document.createElement('button');btn.type='button';btn.className='clear-search';btn.dataset.clearSearch=input.id;btn.setAttribute('aria-label','清空搜索');btn.textContent='×';box.append(btn);
+  }else if(!input.value&&btn)btn.remove();
+}
 function showTip(plot,i){
   const b=bins[i],tip=plot.querySelector('.tip');if(!b||!tip)return;
   plot.dataset.index=i;tip.hidden=false;
@@ -409,7 +476,19 @@ function showTip(plot,i){
 }
 document.addEventListener('pointerover',e=>{if(e.target.hasAttribute?.('data-bin'))showTip(e.target.closest('.plot'),Number(e.target.dataset.bin));});
 document.addEventListener('pointerout',e=>{const plot=e.target.closest?.('.plot');if(plot&&!plot.contains(e.relatedTarget))plot.querySelector('.tip').hidden=true;});
-document.addEventListener('keydown',e=>{if(e.target.matches('.plot')&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();showTip(e.target,Math.max(0,Math.min(bins.length-1,Number(e.target.dataset.index??-1)+(e.key==='ArrowLeft'?-1:1))));}});
+document.addEventListener('keydown',e=>{
+  if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')&&!$('dialog[open]')){
+    const input=$('#search')||$('#price-search');
+    if(input){e.preventDefault();input.focus();input.select();}
+  }
+  if(e.key==='Escape'&&e.target.matches?.('#search,#price-search')&&e.target.value){
+    e.preventDefault();
+    if(e.target.id==='search'){search='';$('#table-area').innerHTML=modelTable(active,true);}
+    else{priceQuery='';$('#price-area').innerHTML=priceRows();}
+    e.target.value='';syncClearBtn(e.target);
+  }
+  if(e.target.matches('.plot')&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();showTip(e.target,Math.max(0,Math.min(bins.length-1,Number(e.target.dataset.index??-1)+(e.key==='ArrowLeft'?-1:1))));}
+});
 document.addEventListener('focusout',e=>{if(e.target.matches('.plot'))e.target.querySelector('.tip').hidden=true;});
 window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);document.querySelector('aside').scrollTop=0;});
 document.addEventListener('visibilitychange',()=>{

@@ -3,6 +3,7 @@
 <body><div id="shell">
 <aside>
   <a class="brand" href="#overview" aria-label="伴工室 StarMates 首页"><img src="/mark.svg" width="46" height="46" alt=""><span>伴工室<small>StarMates</small></span></a>
+  <div class="motto">今天也要元气满满 <i data-i="flower"></i></div>
   <nav aria-label="主导航">
     <a href="#overview" data-nav="overview" aria-label="我的工位" title="我的工位"><i data-i="home"></i><span>我的工位</span></a>
     <a href="#crew" data-nav="crew" aria-label="成员图鉴" title="成员图鉴"><i data-i="book"></i><span>成员图鉴</span></a>
@@ -20,13 +21,15 @@
 <main><div id="status" role="status"></div><div id="welcome"></div><section class="heading"><div><div class="heading-context" id="date-heading"></div><h1 id="page-title">使用概览</h1></div><div class="controls"><label class="date-select"><i data-i="calendar"></i><select id="range" aria-label="统计时间范围"><option value="today" selected>今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">选择日期</option></select><i data-i="chevron"></i></label><input id="custom-day" type="date" aria-label="统计日期" hidden><button id="refresh" aria-label="刷新"><i data-i="refresh"></i><span>刷新</span></button></div></section>
 <div id="content" aria-busy="true"><div class="loading">正在读取本机用量记录…</div></div><footer><span><img src="/mark.svg" width="16" height="16" alt="">伴工室 · StarMates</span><span id="sync-status">正在读取记录</span></footer></main></div>
 <dialog id="billing-dialog"><form id="billing-form"><div class="dialog-title"><h2>费用设置</h2><button type="button" id="close-dialog" class="icon-button" aria-label="关闭"><i data-i="close"></i></button></div><div class="seg large"><button type="button" data-btab="rate">模型单价</button><button type="button" data-btab="bill">登记实付</button></div><div id="form-fields"></div><p id="form-status" role="status"></p><button type="submit" class="primary">保存</button></form></dialog>
+<dialog id="pet-editor" aria-label="编辑实时桌宠"></dialog>
 <dialog id="profile" aria-labelledby="profile-name">
   <button class="profile-close" aria-label="关闭档案" autofocus><i data-i="close"></i></button>
   <div class="profile-sheet"></div>
   <div class="profile-nav">
-    <button data-step="-1"><i data-i="arrow"></i>上一位</button>
+    <button data-step="-1"><i data-i="arrow"></i>上一位 <kbd>←</kbd></button>
     <span aria-live="polite"></span>
-    <button data-step="1">下一位<i data-i="arrow"></i></button>
+    <button data-step="1"><kbd>→</kbd> 下一位<i data-i="arrow"></i></button>
   </div>
 </dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/app.js"></script></body></html>

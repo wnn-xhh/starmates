@@ -8,6 +8,9 @@ parentPort.on('message', async entries=>{
     setDownloadedPrices(entries);
     const now=Date.now(),next=new Set(),recent=new Map();
     const snapshot=await collect({onAgent(id,row){
+    // These clients have direct session watchers. A late usage scan must not
+    // reopen a completed turn or create a second task under the model name.
+    if(row.source==='WorkBuddy'||row.source==='Antigravity')return;
       if(row.at<Math.max(workerData.started,now-60000)||row.at>now+10000||!row.requests)return;
       next.add(id);
       if(seen.has(id))return;

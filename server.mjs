@@ -20,6 +20,7 @@ const prices=await createPriceSync(path.join(path.dirname(settingsFile),'officia
 const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/style.css','style.css'],['/icons.js','icons.js'],['/charts.js','charts.js'],['/mark.svg','mark.svg']]);
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 assets.set('/pricing.js','pricing.js');
+assets.set('/paging.js','paging.js');
 for(const name of ['members.js','office.js','reactions.js','office.css','studio.css','sea.png'])assets.set('/'+name,name);
 let snapshot, pricedWith, scanning, saving = Promise.resolve();
 const started=Date.now();

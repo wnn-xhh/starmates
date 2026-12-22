@@ -4,6 +4,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
+import {setTimeout as delay} from 'node:timers/promises';
+import {watchAntigravity} from './watcher.mjs';
+import {antigravityActivity} from './antigravity.mjs';
 import {scanAgents} from './agents.mjs';
 import {officialAmount} from './public/pricing.js';
 
@@ -82,4 +85,47 @@ test('shared MiniMax and OpenCode requests count once, with both app views avail
   const [event]=result.events.values();
   assert.deepEqual([event.source,event.via,event.input,event.read,event.output,event.charges.USD],['MiniMax Agent','OpenCode',60,40,5,0.01]);
   assert.equal(result.sources.find(s=>s.name==='OpenCode').shared,1);
+});
+
+test('Antigravity sees a live Gemini step in WAL before token usage and closes on executor completion',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-live-'));
+  const db=new DatabaseSync(path.join(dir,'one.db'));
+  db.exec('PRAGMA journal_mode=WAL;CREATE TABLE steps(idx INTEGER PRIMARY KEY,status INTEGER,metadata BLOB);CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY,data BLOB);CREATE TABLE executor_metadata(idx INTEGER PRIMARY KEY,data BLOB)');
+  const events=[];
+  const stop=watchAntigravity(e=>events.push(e),[dir]);
+  t.after(async()=>{stop();db.close();await fs.rm(dir,{force:true,recursive:true});});
+  const write=(idx,status,at)=>db.prepare('INSERT OR REPLACE INTO steps VALUES(?,?,?)').run(idx,status,message({
+    1:message({1:Math.floor(at/1000),2:at%1000*1e6}),11:1557
+  }));
+  const wait=async kind=>{
+    for(let i=0;i<110&&!events.some(e=>e.kind===kind);i++)await delay(50);
+    assert.equal(events.at(-1)?.kind,kind);
+  };
+  write(1,3,Date.now()-900000);
+  db.prepare('INSERT INTO gen_metadata VALUES(1,?)').run(message({1:message({4:message({1:1557}),19:'gemini-4-helium'})}));
+  await delay(200);
+  assert.equal(events.length,0);
+  write(2,8,Date.now());
+  await wait('activity');
+  assert.equal(events[0].running,true);
+  assert.equal(events[0].model,'gemini-helium');
+  db.exec('BEGIN; UPDATE steps SET status=3 WHERE idx=2');
+  db.prepare('INSERT INTO executor_metadata VALUES(1,?)').run(message({1:4,3:2}));
+  db.exec('COMMIT');
+  await wait('done');
+  assert.equal(events[0].key,events.at(-1).key);
+  await delay(250);
+  assert.deepEqual(events.map(e=>e.kind),['activity','done']);
+});
+
+test('Antigravity can use the selected model without generator or billing metadata',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    db.exec('CREATE TABLE steps(idx INTEGER PRIMARY KEY,metadata BLOB);CREATE TABLE executor_metadata(idx INTEGER PRIMARY KEY,data BLOB)');
+    db.prepare('INSERT INTO steps VALUES (1,?)').run(message({1:message({1:1790000000}),8:message({1:1790000065}),11:123}));
+    db.prepare('INSERT INTO executor_metadata VALUES (1,?)').run(message({10:message({1:message({1:123,28:'gemini-4-neon-high'})})}));
+    const latest=antigravityActivity(db);
+    assert.equal(latest.model,'gemini-4-neon-high');
+    assert.equal(latest.at,1790000065000);
+  }finally{db.close();}
 });

@@ -36,6 +36,9 @@ internal sealed class TrayApplicationContext : ApplicationContext {
     // WinForms still uses the drop-down handle after Closed returns.
     // Both right-click entry points share the menu for the lifetime of the UI.
     private readonly ContextMenuStrip menu = new ContextMenuStrip { Font=SystemFonts.MenuFont };
+    private readonly System.Windows.Forms.Timer dismiss = new System.Windows.Forms.Timer { Interval=40 };
+    private MouseButtons lastButtons;
+    private Task visibilityUpdate=Task.CompletedTask;
     private readonly HttpClient client = new HttpClient(new HttpClientHandler { UseProxy=false });
     private readonly CancellationTokenSource cancel = new CancellationTokenSource();
     private readonly PetWindow pets;
@@ -46,6 +49,24 @@ internal sealed class TrayApplicationContext : ApplicationContext {
     internal TrayApplicationContext(){
         MainForm=dashboard;
         pets=new PetWindow(ShowMenu,delegate{dashboard.Present(null);});
+        pets.VisibleChanged+=delegate{
+            if(stopped||client.BaseAddress==null)return;
+            visibilityUpdate=ReportVisibility(visibilityUpdate,pets.Visible);
+        };
+        menu.Opening+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
+            if(stopped){e.Cancel=true;return;}
+            PopulateMenu();
+            e.Cancel=false;
+        };
+        menu.Opened+=delegate{lastButtons=Control.MouseButtons;dismiss.Start();};
+        menu.Closed+=delegate{dismiss.Stop();};
+        dismiss.Tick+=delegate{
+            // Non-activating pets may not receive clicks sent to other windows.
+            var buttons=Control.MouseButtons;
+            if((buttons & ~lastButtons)!=0&&!OverMenu(menu,Cursor.Position))
+                menu.Close(ToolStripDropDownCloseReason.AppClicked);
+            lastButtons=buttons;
+        };
         dashboard.ToggleHidden+=Toggle;
         dashboard.ExitRequested+=Stop;
         dashboard.Started+=delegate(Uri url){
@@ -54,25 +75,31 @@ internal sealed class TrayApplicationContext : ApplicationContext {
             tray.Icon=dashboard.Icon;
             tray.Text="伴工室 · StarMates";
             tray.DoubleClick+=delegate{dashboard.Present(null);};
-            tray.MouseUp+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Right) ShowMenu();};
+            // NotifyIcon hands foreground ownership to its native tray window.
+            tray.ContextMenuStrip=menu;
             tray.Visible=true;
             Listen();
         };
         dashboard.Show();
     }
     private void Toggle(){hidden=!hidden;pets.RefreshVisibility(hidden);}
-    private async void Change(string key,object val){
+    private async Task ReportVisibility(Task previous,bool visible){
+        await previous;
+        if(!stopped)await Post("visibility","visible",visible);
+    }
+    private async void Change(string key,object val){await Post("settings",key,val);}
+    private async Task Post(string route,string key,object val){
         try{
             var body="{\""+key+"\":"+new JavaScriptSerializer().Serialize(val)+"}";
             using(var content=new StringContent(body,Encoding.UTF8)){
                 content.Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-                using(var request=new HttpRequestMessage(HttpMethod.Post,"api/pet/settings")){
+                using(var request=new HttpRequestMessage(HttpMethod.Post,"api/pet/"+route)){
                     request.Headers.Add("Origin",client.BaseAddress.GetLeftPart(UriPartial.Authority));
                     request.Content=content;
                     using(var response=await client.SendAsync(request,cancel.Token)) response.EnsureSuccessStatusCode();
                 }
             }
-        }catch(Exception){if(!stopped)tray.ShowBalloonTip(3000,"伴工室","设置未保存，请重试。",ToolTipIcon.Warning);}
+        }catch(Exception){if(!stopped&&route=="settings")tray.ShowBalloonTip(3000,"伴工室","设置未保存，请重试。",ToolTipIcon.Warning);}
     }
     private async void Listen(){
         var json=new JavaScriptSerializer();
@@ -98,8 +125,20 @@ internal sealed class TrayApplicationContext : ApplicationContext {
         item.Click+=delegate{action();};
         items.Add(item);
     }
+    private static bool OverMenu(ToolStripDropDown root,Point point){
+        if(root.Bounds.Contains(point))return true;
+        foreach(ToolStripItem item in root.Items){
+            var sub=item as ToolStripDropDownItem;
+            if(sub!=null&&sub.HasDropDownItems&&sub.DropDown.Visible&&OverMenu(sub.DropDown,point))return true;
+        }
+        return false;
+    }
     private void ShowMenu(){
-        if(stopped||menu.Visible)return;
+        if(stopped)return;
+        if(menu.Visible){menu.Close();return;}
+        menu.Show(Cursor.Position);
+    }
+    private void PopulateMenu(){
         var items=menu.Items;
         // Refresh checked states and monitor list only after the previous close has finished.
         for(int i=items.Count-1;i>=0;i--)items[i].Dispose();
@@ -111,7 +150,7 @@ internal sealed class TrayApplicationContext : ApplicationContext {
         if(scene!=null){
             var s=scene.settings;
             items.Add(new ToolStripSeparator());
-            var range=new ToolStripMenuItem("活动范围");
+            var range=new ToolStripMenuItem("活动范围"){Name="range"};
             items.Add(range);
             Item(range.DropDownItems,"任务栏",s.area=="taskbar",()=>Change("area","taskbar"));
             Item(range.DropDownItems,"固定位置",s.area=="fixed",()=>Change("area","fixed"));
@@ -150,7 +189,6 @@ internal sealed class TrayApplicationContext : ApplicationContext {
             }catch(Exception){tray.ShowBalloonTip(3000,"伴工室","无法更改开机启动设置。",ToolTipIcon.Warning);}
         });
         Item(items,"退出伴工室",false,dashboard.Quit);
-        menu.Show(Cursor.Position);
     }
     private void Stop(){
         if(stopped)return;
@@ -162,7 +200,7 @@ internal sealed class TrayApplicationContext : ApplicationContext {
             Stop();
             // FormClosing may run while Application.Exit enumerates open forms.
             // Release the other windows once the message loop has unwound.
-            menu.Dispose();pets.Dispose();cancel.Dispose();dashboard.Dispose();
+            dismiss.Dispose();menu.Dispose();pets.Dispose();cancel.Dispose();dashboard.Dispose();
         }
         base.Dispose(disposing);
     }

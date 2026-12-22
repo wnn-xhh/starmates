@@ -1,3 +1,4 @@
+import {paginate} from './paging.js';
 import {members,profiles,family,dayKey,leaderboard} from './members.js';
 import {short,escapeText as esc} from './charts.js';
 import {icon} from './icons.js';
@@ -70,9 +71,10 @@ function duration(ms){
   const sec=Math.floor((ms||0)/1000);
   return sec<60?sec+' 秒':sec<3600?Math.floor(sec/60)+' 分钟':Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
 }
-function mountOffice({render,route,estimate,money,records,reload}){
+function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
   let state,config,lastHome,desktop,installed={},stats={},online=false;
   let metric='tokens',period='today',start=dayKey(Date.now()),end=start,first='deepseek',second='claude';
+  let previewEnd=0,previewTimer;
   let small=(localStorage.getItem('starmates.art')??localStorage.getItem('deskmates.art'))==='chibi';
   function art(id,q=small){
     const list=installed[id]||[];
@@ -94,12 +96,17 @@ function mountOffice({render,route,estimate,money,records,reload}){
     return memberButton(id,`<span class="face">${art(id,true)}</span><span><strong>${esc(model)}</strong><small>${esc(source)}</small></span>`,'model-id',model+' · '+source+'，');
   }
   function crew(){
+    const page=paginate('crew',order,[],12);
     const totals=leaderboard(records(),config?.mapping,0,Infinity).list;
     return `<div class="crew-head"><strong>${ids.length-1} 位 AI 伙伴 <span>和 1 位实习生</span></strong>${toggle()}</div>
-      <div class="roster ${small?'chibi':''}">${order.map(id=>memberButton(id,`
+      <div class="roster ${small?'chibi':''}">${page.rows.map(id=>{
+        const tokens=totals.find(r=>r.id===id)?.tokens||0;
+        const usage=tokens?`累计陪伴 ${short(tokens)}`:'暂未出场';
+        return memberButton(id,`
         <span class="poster"><span class="shine" aria-hidden="true">✦</span>${art(id)}</span>
         <span class="caption"><strong>${members[id][0]}</strong><span>${profiles[id].title}</span>
-          <small>累计用量　${short(totals.find(r=>r.id===id)?.tokens||0)}</small>${icon('arrow')}</span>`,'card')).join('')}</div>${mapForm()}`;
+          <small${tokens?` title="累计 ${tokens.toLocaleString('en-US')} Token"`:''}>${usage}</small><span class="go-arrow" aria-hidden="true">${icon('arrow')}</span></span>`,'card');
+      }).join('')}</div>${page.controls}${mapForm()}`;
   }
   const dialog=$('#profile');
   const player=reactionPlayer(dialog);
@@ -118,7 +125,7 @@ function mountOffice({render,route,estimate,money,records,reload}){
           ${art(id)}
           <canvas role="img"></canvas>
         </button>
-        <div class="portrait-tools">${toggle()}<button type="button" data-react>${icon('refresh')}换个动作</button></div>
+        <div class="portrait-tools">${toggle()}<button type="button" data-react>${icon('refresh')}换个动作</button><button type="button" class="invite-btn" data-invite="${id}">${icon('paw')}请她上桌</button></div>
       </div>
       <div class="bio" tabindex="0">
         <div class="profile-title"><h2 id="profile-name">${name}</h2><strong>${p.title}</strong></div>
@@ -163,14 +170,15 @@ function mountOffice({render,route,estimate,money,records,reload}){
   });
   function mapForm(){
     const models=[...new Set(records().map(r=>r.model))].sort();
-    return `<section class="panel dm-settings"><h2>分配模型</h2>
-      <p>${models.length?'如果模型分错了伙伴，可以在这里调整。选「自动识别」就能恢复默认分配。':'用 AI 完成一次任务后，就能在这里调整模型分给哪位伙伴。'}</p>
+    const customCount=Object.keys(config?.mapping||{}).length;
+    return `<section class="panel dm-settings"><h2>模型归属修正${customCount?` <small class="muted-tag">已自定义 ${customCount} 项</small>`:''}</h2>
+      <p>${models.length?'如果某条模型记录认错了伙伴，可以在这里帮她重新归位；选「自动识别」就能恢复默认。':'用 AI 完成一次任务后，就能在这里调整模型归属给哪位伙伴。'}</p>
       ${models.length?`<form id="mapping"><select aria-label="选择本机模型" name="model">${models.map(m=>`<option value="${esc(m)}">${esc(m)} · ${members[family(m,config?.mapping)][0]}</option>`).join('')}</select>
-      <select name="role" aria-label="分配给"><option value="">自动识别</option>${memberOptions('')}</select>
-      <button>保存分配</button></form>`:''}</section>`;
+      <select name="role" aria-label="归属给"><option value="">自动识别</option>${memberOptions('')}</select>
+      <button class="save-map">保存归属</button></form>`:''}</section>`;
   }
   function value(row){
-    if(metric==='cost')return row.cost==null?'未设价格':money(row.cost)+(row.partial?' · 部分':'');
+    if(metric==='cost')return row.cost==null?'待定价':money(row.cost)+(row.partial?' · 部分':'');
     if(metric==='duration')return duration(row.duration);
     return row[metric].toLocaleString('zh-CN')+(metric==='requests'?' 次':'');
   }
@@ -189,6 +197,7 @@ function mountOffice({render,route,estimate,money,records,reload}){
       }
     }
     const sorted=[...rows.values()].filter(r=>metric!=='duration'||r.duration).sort((a,b)=>(b[metric]??-1)-(a[metric]??-1));
+    const page=paginate('ranking',sorted,[metric,period,start,end],8);
     const winners=sorted.filter(r=>r[metric]!=null&&r[metric]>0).slice(0,3);
     const note=metric==='duration'?'从启用检测后开始估算，同角色重叠时段只计一次。':metric==='cost'?'只计算有单价的部分，实际费用请查看账单。':'今天用量最高的 AI 伙伴会戴上皇冠，实习生不参与。';
     return `<article class="panel awards"><div class="award-controls">
@@ -198,13 +207,17 @@ function mountOffice({render,route,estimate,money,records,reload}){
       ${toggle()}</div>
       ${from>=until?'<p class="empty">结束日期不能早于开始日期。</p>':winners.length?podium(winners,value,false):'<p class="empty">所选时段暂无可排名的记录。</p>'}
       <div class="table-scroll"><table><thead><tr><th>排名 / 成员</th><th>${metrics[metric]}</th>${metric!=='requests'?'<th>使用次数</th>':''}${metric!=='tokens'?'<th>总用量</th>':''}</tr></thead><tbody>
-      ${sorted.map((r,i)=>`<tr><td>${memberButton(r.id,`<span class="rank-dot">${r[metric]>0?i+1:'—'}</span>${members[r.id][0]}`)}</td><td class="strong">${value(r)}</td>${metric!=='requests'?`<td>${r.requests.toLocaleString()}</td>`:''}${metric!=='tokens'?`<td>${r.tokens.toLocaleString()}</td>`:''}</tr>`).join('')}</tbody></table></div>
-      <p class="rank-note">${note}</p></article>`;
+      ${page.rows.map((r,i)=>`<tr><td>${memberButton(r.id,`<span class="rank-dot">${r[metric]>0?page.offset+i+1:'—'}</span>${members[r.id][0]}`)}</td><td class="strong">${value(r)}</td>${metric!=='requests'?`<td>${r.requests.toLocaleString()}</td>`:''}${metric!=='tokens'?`<td>${r.tokens.toLocaleString()}</td>`:''}</tr>`).join('')}</tbody></table></div>
+      ${page.controls}<p class="rank-note">${note}</p></article>`;
   }
   function live(){
     if(!online)return '正在查看伙伴状态…';
     const current=state.pets.filter(p=>p.count);
-    return state.demo?'场景预演 · 不计入统计':current.length?current.map(p=>p.name+' × '+p.count+' '+roles[p.status]).join('　'):'暂时没有活跃任务';
+    if(state.demo){
+      const left=Math.max(0,Math.ceil((previewEnd-Date.now())/1000));
+      return `场景预演中${left?` · 剩余 ${left}s`:''} · 不计入统计`;
+    }
+    return current.length?current.map(p=>p.name+' × '+p.count+' '+roles[p.status]).join('　'):'暂时没有活跃任务';
   }
 const homePlayer=reactionPlayer($('#welcome'));
   const order=['deepseek',...ids.filter(id=>id!=='deepseek')];
@@ -226,11 +239,77 @@ const homePlayer=reactionPlayer($('#welcome'));
       ${memberButton(id,`<span></span>${name}${icon('right')}`,'tag')}
     </section>`;
   }
+  function diary(start,end){
+    const minutes=new Set(),counts=new Map();
+    for(const r of records()){
+      if(!r.requests||r.at<start||r.at>=end)continue;
+      const id=family(r.model,config?.mapping);
+      counts.set(id,(counts.get(id)||0)+r.requests);
+      minutes.add(Math.floor(r.at/60000));
+    }
+    const lead=[...counts].sort((a,b)=>b[1]-a[1])[0];
+    return {minutes:minutes.size,count:counts.size,leader:lead?members[lead[0]][0]:''};
+  }
+  const editor=$('#pet-editor');
+  let lastCast='';
+  function petsOnDesk(){
+    return online&&config?.enabled&&state?.desktopVisible!==false?state.pets:[];
+  }
+  function petStatus(){
+    if(!config||!online)return '正在连接';
+    if(!config.enabled)return '桌宠已关闭';
+    if(state.desktopVisible===false)return '桌宠暂时隐藏';
+    if(state.demo)return '场景预演中';
+    return desktop?'桌宠已开启':'网页预览';
+  }
+  function refreshEditor(){
+    if(!editor.open)return;
+    const pets=petsOnDesk();
+    const cast=pets.length?pets.map(p=>`<div>${art(p.id,true)}<strong>${members[p.id][0]}</strong>
+      <small>${pauses[p.action]||actions[p.action]||roles[p.status]}</small></div>`).join(''):
+      `<p>${petStatus()}${config.enabled&&state?.desktopVisible===false?'，可按 Ctrl + Alt + H 恢复或退出全屏。':''}</p>`;
+    if(cast!==lastCast){editor.querySelector('.cast').innerHTML=cast;lastCast=cast;}
+    editor.querySelector('[data-second]').hidden=config.idlePetCount<2;
+    for(const key of ['idleFirst','idleSecond']){
+      const other=config[key==='idleFirst'?'idleSecond':'idleFirst'];
+      for(const o of editor.querySelector(`[data-pref="${key}"]`).options)o.disabled=config.idlePetCount===2&&!!other&&other===o.value;
+    }
+  }
+  function openEditor(){
+    if(!config)return;
+    const choose=(key,label)=>`<label ${key==='idleSecond'?'data-second':''}>${label}
+      <select data-pref="${key}"><option value="">随机轮换</option>${memberOptions(config[key])}</select></label>`;
+    const toggle=(key,text)=>`<label class="switchline">${text}<input type="checkbox" data-pref="${key}"></label>`;
+    lastCast='';
+    editor.innerHTML=`<div class="line"><h2>${icon('paw')}桌面上的伙伴</h2>
+      <button class="icon-button" data-close-editor aria-label="关闭桌宠编辑">${icon('close')}</button></div>
+      <div class="cast" aria-live="polite"></div>
+      <div class="edit-toggles">${toggle('enabled','显示桌宠')}${toggle('dialogue','台词气泡')}${toggle('paused','暂停动画')}</div>
+      <section class="dm-settings">
+        <label>空闲时显示<select data-pref="idlePetCount"><option value="1">1 位</option><option value="2">2 位</option></select></label>
+        ${choose('idleFirst','第一位伙伴')}${choose('idleSecond','第二位伙伴')}
+        <p>开工时自动切换到正在工作的伙伴，休息时按这里的安排出场。</p>
+        <label>活动范围<select data-pref="area">${options({taskbar:'任务栏',fixed:'固定位置',free:'桌面活动'},config.area)}</select></label>
+        <label>角色大小<input type="range" min="50" max="150" step="5" data-pref="size"><output></output></label>
+        <label>不透明度<input type="range" min="40" max="100" step="5" data-pref="opacity"><output></output></label>
+      </section>
+      <div class="line"><span role="status" id="editor-status">调整后自动保存，对所有桌宠生效</span><a class="more" href="#settings">全部设置 ${icon('right')}</a></div>`;
+    editor.showModal();
+    update();
+  }
+  editor.addEventListener('click',e=>{
+    if(e.target===editor||e.target.closest('[data-close-editor],a'))editor.close();
+  });
   function shell(){
     const enabled=!!config?.enabled;
-    const decor=`<div class="sidePet">${memberButton('gemini',art('gemini',true))}<span>✦</span><span>✧</span><span>✦</span></div>
-      <label class="switchline"><span>${!config?'读取中…':enabled?'桌宠已开启':'桌宠已隐藏'}</span><input type="checkbox" aria-label="显示桌宠" data-pref="enabled" ${enabled?'checked':''} ${config?'':'disabled'}></label>`;
+    const pets=petsOnDesk(),names=pets.map(p=>members[p.id][0]).join('、');
+    const decor=`<button class="sidePet" data-editor title="${names||petStatus()} · 编辑桌宠" aria-label="编辑桌宠 ${names}" ${config?'':'disabled'}>
+      <span class="mini-cast" data-count="${pets.length}">${pets.length?pets.map(p=>art(p.id,true)).join(''):icon('paw')}</span>
+      <span class="pet-caption">${pets.length===1?names:pets.length?pets.length+' 位伙伴':'编辑桌宠'} ${icon('sliders')}</span>
+    </button>
+    <label class="switchline"><span>${petStatus()}</span><input type="checkbox" aria-label="显示桌宠" data-pref="enabled" ${enabled?'checked':''} ${config?'':'disabled'}></label>`;
     if(lastDecor!==decor){$('#decor').innerHTML=decor;lastDecor=decor;}
+    refreshEditor();
     const next=route()==='overview'?home():'';
     if(lastHome!==next){
       homePlayer.stop();
@@ -257,7 +336,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     return `<section class="panel now" id="working"><div class="line"><h2><i class="pulse"></i>${label}${count&&online?`<em>${count}</em>`:''}</h2>${more('crew','全部伙伴')}</div>
       <div class="jobs">${(active.length?active:all).map(p=>memberButton(p.id,`
         <span class="face">${art(p.id,true)}</span><span><strong>${members[p.id][0]}</strong>
-        <small>${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+p.count+' 个任务':''}</small></span>
+        <small>${p.sources?.length?esc(p.sources.join('、'))+' · ':''}${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+p.count+' 个任务':''}</small></span>
         ${p.count?'<i class="beats"><i></i><i></i><i></i><i></i></i>':''}<time>${p.count?(p.minutes?'今日 '+p.minutes+' 分钟':roles[p.status]):'随时待命'}</time>`,'job')).join('')}
         ${online&&state.hiddenCount?`<a class="more" href="#settings">另有 ${state.hiddenCount} 位未显示，调整人数 ${icon('right')}</a>`:''}</div></section>`;
   }
@@ -354,8 +433,16 @@ const homePlayer=reactionPlayer($('#welcome'));
     const el=e.target;
     if(el.dataset.pref){
       const key=el.dataset.pref;
-      try{config=await post('settings',{[key]:el.type==='checkbox'?el.checked:typeof config[key]==='number'?Number(el.value):el.value});}
-      catch{$('#status').textContent='保存失败，请重试。';await sync();}
+      const status=$('#editor-status');
+      const value=el.type==='checkbox'?el.checked:typeof config[key]==='number'?Number(el.value):el.value;
+      const patch={[key]:value};
+      if(key==='idlePetCount'&&value===1)patch.idleSecond='';
+      if(status)status.textContent='正在保存…';
+      try{
+        config=await post('settings',patch);
+        if(status)status.textContent='已保存 · 对所有桌宠生效';
+      }
+      catch{(status||$('#status')).textContent='保存失败，请重试。';el.blur();await sync();}
       update();
       return;
     }
@@ -379,6 +466,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     const btn=e.target.closest('button');
     if(!btn)return;
+    if(btn.hasAttribute('data-editor'))return openEditor();
     if(btn.hasAttribute('data-hello'))return homePlayer.play(lead(),config?.dialogue!==false,!config?.paused);
     if(btn.hasAttribute('data-perform'))return stagePlayer.play(first,config?.dialogue!==false,!config?.paused);
     if(btn.hasAttribute('data-swap')){
@@ -395,24 +483,53 @@ const homePlayer=reactionPlayer($('#welcome'));
         dialog.querySelector('[data-art="'+btn.dataset.art+'"]').focus({preventScroll:true});
       }else render();
     }
+    if(btn.dataset.invite){
+      const id=btn.dataset.invite;
+      const patch={enabled:true,idleFirst:id};
+      if(config?.idleSecond===id)patch.idleSecond='';
+      try{
+        config=await post('settings',patch);
+        update();
+        toast(`已请 ${members[id][0]} 上桌陪伴！`);
+      }catch{toast('设置没能保存，请重试');}
+      return;
+    }
     if(btn.dataset.demo)try{
-      await post('preview',{scene:btn.dataset.demo,id:first,peer:second});
+      const scene=btn.dataset.demo;
+      await post('preview',{scene,id:first,peer:second});
+      clearInterval(previewTimer);
+      if(scene==='reset'){
+        previewEnd=0;
+        toast('已恢复实时伴工状态');
+      }else{
+        previewEnd=Date.now()+9000;
+        toast(`正在预演：${actions[scene]||scene}（9 秒后自动恢复）`);
+        previewTimer=setInterval(()=>{
+          if(!state?.demo||Date.now()>=previewEnd){clearInterval(previewTimer);return;}
+          const note=$('#stage .stage-note span:first-child');
+          if(note)note.textContent=live();
+        },1000);
+      }
     }catch{$('#status').textContent='预演失败，请刷新后重试。';}
   });
   document.addEventListener('submit',async e=>{
     if(e.target.id!=='mapping')return;
     e.preventDefault();
-    const form=new FormData(e.target),map={...config.mapping},key=form.get('model').toLowerCase();
-    if(form.get('role'))map[key]=form.get('role');else delete map[key];
-    try{config=await post('settings',{mapping:map});render();}
-    catch{$('#status').textContent='分配没有保存，请重试。';}
+    const form=new FormData(e.target),map={...config.mapping},model=form.get('model'),key=model.toLowerCase(),role=form.get('role');
+    if(role)map[key]=role;else delete map[key];
+    try{
+      config=await post('settings',{mapping:map});
+      render();
+      toast(role?`已将 ${model} 归属给 ${members[role][0]}`:`已恢复 ${model} 自动识别`);
+    }
+    catch{$('#status').textContent='归属没有保存，请重试。';}
   });
-  window.addEventListener('hashchange',()=>{stagePlayer.stop();dialog.close();if(['crew','ranking','office','settings'].includes(route()))sync();});
+  window.addEventListener('hashchange',()=>{stagePlayer.stop();dialog.close();editor.close();if(['crew','ranking','office','settings'].includes(route()))sync();});
   setInterval(()=>{if(!document.hidden&&route()==='ranking'&&metric==='duration')sync();},15000);
   sync();
   return {
     sync,modelButton,
-    shell,working,highlights,
+    shell,working,highlights,diary,
     page:name=>['office','settings'].includes(name)?settings():name==='crew'?crew():ranking()
   };
 }

@@ -1,11 +1,9 @@
 import fs from 'node:fs/promises';
-import {watch} from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {Office,preview,preferences} from './state-engine.mjs';
 import {dayKey,leaderboard,members} from './public/members.js';
 import {reactions} from './public/reactions.js';
-import {watchActivity} from './watcher.mjs';
+import {watchActivity,watchAntigravity} from './watcher.mjs';
 
 async function load(file,fallback){
   try{return JSON.parse(await fs.readFile(file,'utf8'));}catch{return fallback;}
@@ -52,7 +50,8 @@ export async function officeService(dir,rescan,desktop){
   let config={};
   try{config=preferences(await load(configFile,{}));}catch{}
   const office=new Office(config,await load(statsFile,{}));
-  const streams=new Set(),dbWatchers=[];
+  const streams=new Set();
+  let desktopVisible=true;
   // Keep the native player's emote01…09 lines in the same order as the gallery.
   const tapLines=Object.fromEntries(Object.entries(reactions).map(([id,items])=>[id,items.map(([,line])=>line)]));
   let board={list:[],crown:''},day='',last='',demo,records=[],lastCrown=0,activeSince=0,lastScan=0;
@@ -75,7 +74,7 @@ export async function officeService(dir,rescan,desktop){
     if(!streams.size)return;
     const {mapping,...settings}=office.settings;
     const view=demo||current;
-    const json=JSON.stringify({...view,desktop,settings,scanned:lastScan,
+    const json=JSON.stringify({...view,desktop,desktopVisible,settings,scanned:lastScan,
       crown:settings.crowns?(demo?demo.crown:board.crown):'',
       pets:view.pets.map(p=>({...p,line:settings.dialogue&&settings.mode!=='quiet'?p.line:'',name:members[p.id][0],color:members[p.id][1],
         tapLines:desktop?tapLines[p.id]:undefined,
@@ -90,20 +89,14 @@ export async function officeService(dir,rescan,desktop){
   function schedule(){
     timer??=setTimeout(()=>{timer=null;rescan();},Math.max(1500,lastScan+10000-Date.now()));
   }
-  const stop=watchActivity(event=>{
+  function onActivity(event){
     office.event(event);
     activeSince=Date.now();
     publish();
     if(event.kind!=='start')schedule();
-  });
-  for(const name of ['antigravity','antigravity-ide']){
-    try{
-      const w=watch(path.join(os.homedir(),'.gemini',name,'conversations'),(_,f)=>{
-        if(/\.db(-wal)?$/.test(f))schedule();
-      });
-      w.on('error',()=>w.close());dbWatchers.push(w);
-    }catch{}
   }
+  const stop=watchActivity(onActivity);
+  const stopAntigravity=watchAntigravity(onActivity);
   function persist(){
     if(office.dirty){
       office.dirty=false;
@@ -127,7 +120,7 @@ export async function officeService(dir,rescan,desktop){
       publish();
     },
     async close(){
-      stop();for(const w of dbWatchers)w.close();
+      stop();stopAntigravity();
       clearInterval(tick);clearInterval(periodic);clearInterval(heartbeat);clearTimeout(timer);
       for(const client of streams)client.end();
       office.tick(Date.now());await Promise.all([configQueue,persist()]);
@@ -168,6 +161,10 @@ export async function officeService(dir,rescan,desktop){
       for await(const chunk of req){raw+=chunk;if(raw.length>32768)return send(413,'text/plain','数据过大');}
       try{
         const value=JSON.parse(raw);
+        if(desktop&&url.pathname==='/api/pet/visibility'&&typeof value.visible==='boolean'){
+          if(desktopVisible!==value.visible){desktopVisible=value.visible;publish();}
+          return json({ok:true});
+        }
         if(url.pathname==='/api/pet/preview'){
           demo=value.scene==='reset'?null:preview(value.id,value.peer,value.scene,Date.now(),office.settings);
           publish();return json({ok:true});
@@ -176,8 +173,17 @@ export async function officeService(dir,rescan,desktop){
           const edit=preferences(value);
           const change=configQueue.then(async()=>{
             const next={...office.settings,...edit};
+            if(next.idleFirst&&next.idleFirst===next.idleSecond)throw Error('duplicate');
             await save(configFile,next);
             office.settings=next;
+            // A deliberate change of idle companions takes effect without waiting
+            // for the post-task stay, but never displaces ongoing work.
+            if(!office.tasks.size&&['idleFirst','idleSecond','idlePetCount'].some(k=>k in edit)){
+              office.residents.clear();
+              office.effects.clear();
+              office.finish=null;
+              office.nextBreak=Date.now()+12000;
+            }
             if(edit.mapping){
               for(const [key,t] of [...office.tasks])office.event({...t,key,kind:'activity'});
               rank(Date.now());

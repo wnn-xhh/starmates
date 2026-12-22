@@ -83,3 +83,55 @@ export function antigravity(db, session, record) {
   }
   return rows;
 }
+
+// The newest step is visible before model_usage is written. Never fetch step_payload.
+export function antigravityActivity(db){
+  const columns=db.prepare('PRAGMA table_info(steps)').all().map(c=>c.name);
+  if(!columns.includes('metadata'))return;
+  const status=columns.includes('status')?'status':'NULL AS status';
+  const type=columns.includes('step_type')?'step_type':'NULL AS step_type';
+  const rows=db.prepare(`SELECT idx,${status},${type},metadata FROM steps ORDER BY idx DESC LIMIT 12`).all();
+  if(!rows.length)return;
+  const head=rows[0],step=fields(head.metadata,[1,6,7,8,9,11,32]);
+  let at=0;
+  for(const key of [1,6,7,8,32]){
+    const time=fields(step[key],[1,2]);
+    if(Number.isSafeInteger(time[1])&&time[1]>0&&time[1]<=253402300799)
+      at=Math.max(at,time[1]*1000+Math.floor((time[2]||0)/1e6));
+  }
+  if(!at)return;
+  let code=step[11]??fields(step[9],[1])[1];
+  for(const row of rows.slice(1)){
+    if(code)break;
+    try{
+      const previous=fields(row.metadata,[9,11]);
+      code=previous[11]??fields(previous[9],[1])[1];
+    }catch{}
+  }
+  const has=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  let selected,selectedCode,finished=false;
+  if(has.get('executor_metadata')){
+    const latest=db.prepare('SELECT data FROM executor_metadata ORDER BY idx DESC LIMIT 1').get();
+    const executor=fields(latest?.data,[1,3,10]);
+    const config=fields(fields(executor[10],[1])[1],[1,28]);
+    selectedCode=config[1];selected=modelName(config[28]);
+    finished=executor[1]===4&&executor[3]===head.idx&&head.status===3;
+  }
+  let model;
+  if(has.get('gen_metadata')){
+    const order=db.prepare('PRAGMA table_info(gen_metadata)').all().some(c=>c.name==='idx')?'idx':'rowid';
+    for(const row of db.prepare(`SELECT data FROM gen_metadata ORDER BY ${order} DESC LIMIT 12`).iterate()){
+      try{
+        const chat=fields(fields(row.data,[1])[1],[4,19]);
+        const id=fields(chat[4],[1])[1];
+        if(code&&id&&code!==id)continue;
+        model=modelName(chat[19]);
+        if(model)break;
+      }catch{}
+    }
+  }
+  if(!model&&(!code||code===selectedCode))model=selected;
+  const running=head.status===8||head.status===2||head.step_type===14;
+  const kind=finished?'done':head.status===6?'stop':head.status===7?'error':'activity';
+  return {at,model,code,kind,running,idx:head.idx,status:head.status};
+}

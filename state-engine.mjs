@@ -1,7 +1,7 @@
 import {members,family,dayKey} from './public/members.js';
 
 export const defaults={enabled:true,dialogue:true,crowns:true,pass:false,fullScreen:true,paused:false,
-  mode:'normal',area:'taskbar',size:100,opacity:100,maxVisiblePets:4,idlePetCount:1,
+  mode:'normal',area:'taskbar',size:100,opacity:100,maxVisiblePets:4,idlePetCount:1,idleFirst:'',idleSecond:'',
   idleToWaitSec:15,waitToIdleSec:25,handoffWindowSec:30,doneToLeaveSec:45,minStaySec:20,mapping:{}};
 export function preferences(change){
   if(!change||Array.isArray(change)||typeof change!=='object')throw Error('settings');
@@ -20,7 +20,9 @@ export function preferences(change){
       output[key]=map;
       continue;
     }
-    if(key in limits){
+    if(key==='idleFirst'||key==='idleSecond'){
+      if(typeof value!=='string'||(value!==''&&!Object.hasOwn(members,value)))throw Error('idle member');
+    }else if(key in limits){
       if(!Number.isInteger(value)||value<limits[key][0]||value>limits[key][1])throw Error('range');
     }else if(key==='mode'||key==='area'){
       if(!(key==='mode'?['quiet','normal','playful']:['fixed','taskbar','free']).includes(value))throw Error('option');
@@ -38,6 +40,7 @@ const lines={
 const priority={error:1,stop:1,done:2,start:2,busy:2,handoff:3,receive:3,join:3,highfive:3,crown:4,recent:5};
 const bios=Object.keys(members).filter(id=>id!=='intern');
 const breaks={
+  intern:['read','我在整理今天的笔记。'],
   gpt:['stretch','伸个懒腰，下一轮再比。'],claude:['tea','到下午茶时间了吗？'],
   deepseek:['snack','再吃一口，就一口。'],gemini:['stretch','窗外好像有只小鸟！'],
   kimi:['sleep','让我眯一小会儿。'],qwen:['tea','茶还热着呢。'],
@@ -68,7 +71,7 @@ export class Office {
     }
     const spans=new Map();
     for(const [key,t] of this.tasks){
-      const end=t.at+1000*this.settings.idleToWaitSec;
+      const end=t.waitAt;
       if(this.lastTick&&end>this.lastTick)spans.set(t.id,Math.max(spans.get(t.id)||0,Math.min(now,end)));
       if(now>=end+1000*this.settings.waitToIdleSec){
         this.tasks.delete(key);
@@ -99,7 +102,7 @@ export class Office {
     this.lastLines.set(id,line);
     this.effects.set(id,{kind,line,since:now,until:now+duration,serial:++this.seq});
   }
-  event({key,model,kind,source,turn},now=Date.now()){
+  event({key,model,kind,source,turn,running=false},now=Date.now()){
     this.tick(now);
     let old=this.tasks.get(key);
     const closing=['done','error','stop'].includes(kind);
@@ -145,7 +148,10 @@ export class Office {
       if(!this.count(old.id)){this.effects.delete(old.id);this.residents.delete(old.id);}
     }
     const same=old?.id===id, count=this.count(id);
-    this.tasks.set(key,{id,model,source,at:now,start:same?old.start:now,turn:turn||old?.turn});
+    // Explicit in-progress markers can precede the first token by over a minute.
+    // Bound them so a crashed client cannot keep a pet at work indefinitely.
+    const waitAt=now+1000*Math.max(this.settings.idleToWaitSec,running?120:0);
+    this.tasks.set(key,{id,model,source,at:now,waitAt,start:same?old.start:now,turn:turn||old?.turn});
     this.residents.set(id,Infinity);
     if(same)return;
     const prev=this.finish;
@@ -177,7 +183,11 @@ export class Office {
         this.nextShift=now+480000+this.random()*420000;
         this.nextBreak=now+12000;
       }
-      ids.push(...this.shift.slice(0,cfg.idlePetCount));
+      const slots=[cfg.idleFirst,cfg.idleSecond].slice(0,cfg.idlePetCount);
+      for(const fixed of slots){
+        const id=fixed&&!ids.includes(fixed)?fixed:this.shift.find(k=>!slots.includes(k)&&!ids.includes(k));
+        ids.push(id||bios.find(k=>!ids.includes(k)));
+      }
       if(now>=this.nextBreak){
         const id=ids[Math.floor(this.random()*ids.length)];
         const [kind,text]=breaks[id];
@@ -195,9 +205,10 @@ export class Office {
     const pets=ordered.map(id=>{
       const current=tasks.filter(t=>t.id===id);
       const fx=this.effects.get(id);
-      const status=current.length?(now-current[0].at>=cfg.idleToWaitSec*1000?'wait':'work'):'idle';
+      const status=current.length?(current.some(t=>now<t.waitAt)?'work':'wait'):'idle';
       const model=current[0]?.model;
-      return {id,count:current.length,status,model:/^[a-z0-9_+.:@-]{1,100}$/i.test(model||'')?model:'',
+      const sources=[...new Set(current.map(t=>t.source).filter(Boolean))];
+      return {id,count:current.length,status,sources,model:/^[a-z0-9_+.:@/-]{1,100}$/i.test(model||'')?model:'',
         action:fx?.kind||'',serial:fx?.serial||0,until:fx?.until||0,
         line:cfg.dialogue&&cfg.mode!=='quiet'?fx?.line||'':''};
     });

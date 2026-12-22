@@ -57,11 +57,14 @@ internal static class TrayMenuTest {
                 var menu=Open(pet);
                 if(i==0)Console.WriteLine("First menu opened");
                 if(i==8)handles=GetGuiResources(Process.GetCurrentProcess().Handle,0);
-                var range=(ToolStripMenuItem)menu.Items[4];
+                var range=(ToolStripMenuItem)menu.Items["range"];
                 if(!((ToolStripMenuItem)range.DropDownItems[1]).Checked)
                     throw new Exception("Stale activity range");
                 if(i%3==1)range.ShowDropDown();
-                if(i%5==3)pet.RightClick();
+                if(i%5==3){
+                    pet.RightClick();
+                    if(menu.Visible)throw new Exception("Right click did not dismiss");
+                }
                 menu.Close(reasons[i%reasons.Length]);
                 if(menu.Visible)throw new Exception("Menu did not close");
             }
