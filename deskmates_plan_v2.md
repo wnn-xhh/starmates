@@ -26,7 +26,7 @@
 经核对 `SelinLee/ai-moe-atlas` 的 `RIGHTS.md` 与 `lmy414/ai-chan-sheets` 的 `LICENSE`：
 - **DeepSeek 鲸鱼娘**：上游声明为 `CC BY-NC-SA 4.0`（允许非商用改编与相同方式共享，需保留完整署名链）。
 - **ZipZipPipe 的 GPT / Gemini / Claude / Kimi / Qwen**：仅明确允许「署名、非商用」使用原图，**未明确授予改绘/动画改编许可**（AI 改图/生成同样属于改编）。
-- **Grok / GLM / MiniMax / 豆包**：各自存在不同原作者与许可边界。
+- **Grok / GLM / MiniMax / 豆包**：本地使用的四张参考图均出自 ZipZipPipe 的 AI 娘图集，详见[美术署名与来源](CREDITS.md)。
 
 ### 隔离方案
 1. **代码与素材物理分离**：
