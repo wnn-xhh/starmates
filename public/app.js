@@ -314,7 +314,7 @@ function render(){
     return;
   }
   if(!data){
-    $('#content').innerHTML='<div class="loading">正在读取本机用量记录…</div>'+(page==='overview'?office.working():'');
+    $('#content').innerHTML='<div class="loading loading-stage"><div class="loading-orb" aria-hidden="true"><span>✦</span></div><div class="loading-text"><strong>正在整理本机用量记录<i class="loading-dots"><i></i><i></i><i></i></i></strong><small>伙伴们正在翻阅今天的小本本，仅在本机读取</small></div><div class="loading-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>'+(page==='overview'?office.working():'');
     return;
   }
   const selected=agentFilter.value;

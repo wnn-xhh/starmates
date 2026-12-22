@@ -2,11 +2,11 @@
 
 从左侧进入「我的工位」，查看正在工作的伙伴、用量趋势和前三名。点击角色或「和她互动」播放动作和台词。可在「成员图鉴」切换立绘和 Q 版，在「桌宠小剧场」预演协作，在「偏好设置」调整桌宠。
 
-[桌面与角色包说明](docs/deskmates.md) · [源码启动与打包](docs/windows.md) · [方案 V2.1](deskmates_plan_v2.1.md)
+[桌面与角色包说明](docs/deskmates.md) · [源码启动与打包](docs/windows.md)
 
 ## Windows 桌面版
 
-**[下载伴工室 StarMates 2.0.0 安装包（Windows 10/11，64 位）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.0/StarMates-Setup-2.0.0-windows-x64.exe)**
+**[下载伴工室 StarMates 2.0.1 安装包（Windows 10/11，64 位）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Setup-2.0.1-windows-x64.exe)**
 
 双击下载的安装包，按提示安装。最后勾选「打开 StarMates」，点击「完成」即可启动。
 
