@@ -44,6 +44,21 @@ export function leaderboard(records, mapping, from, until, previous='', estimate
   return {list,crown:list.find(r=>r.tokens&&r.id!=='intern')?.id||''};
 }
 
+// Each tile is a 512 × 256 crop of workstations.png, shared by the profile and the native pet.
+export const workstations = {
+  gpt:      {tile:[0,0],      name:'白龙指挥台', gear:'羽翼笔记本、冠军杯和羽毛笔'},
+  claude:   {tile:[512,0],    name:'午后改稿桌', gear:'橡木桌上的机械打字机、茶壶和花瓷杯'},
+  deepseek: {tile:[1024,0],   name:'海底研究站', gear:'鲸尾终端、珊瑚鱼缸和珍珠贝'},
+  gemini:   {tile:[0,264],    name:'星猫观察台', gear:'猫耳三联屏、发光耳机和手柄'},
+  grok:     {tile:[512,264],  name:'闪电机库', gear:'曲面带鱼屏、侧透主机和头戴耳机'},
+  qwen:     {tile:[1024,264], name:'惜字书案', gear:'数位手写板、青花笔筒和折扇'},
+  kimi:     {tile:[0,524],    name:'月光阅览席', gear:'双屏电子书、月牙灯和星图'},
+  glm:      {tile:[512,524],  name:'白狐档案柜', gear:'狐耳扫描打印机、活页夹和分类抽屉'},
+  minimax:  {tile:[1024,524], name:'片场剪辑台', gear:'胶片摄影机、剪辑屏和场记板'},
+  doubao:   {tile:[0,768],    name:'午间电台', gear:'复古话筒、调音台和监听耳机'},
+  intern:   {tile:[512,768],  name:'新芽课桌', gear:'薄荷绿一体机、黄色文件夹和彩铅'}
+};
+
 // 伴工室原创角色故事与模型系列简介。具体版本以用户本机记录为准。
 export const profiles = {
   gpt: {

@@ -1,5 +1,5 @@
 import {paginate} from './paging.js';
-import {members,profiles,family,dayKey,leaderboard} from './members.js';
+import {members,profiles,workstations,family,dayKey,leaderboard} from './members.js';
 import {short,escapeText as esc} from './charts.js';
 import {icon} from './icons.js';
 import {reactionPlayer} from './reactions.js';
@@ -115,6 +115,7 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
     if(!Object.hasOwn(profiles,id))return;
     selected=id;
     const [name,color,quote]=members[id],p=profiles[id];
+    const station=workstations[id],[x,y]=station.tile;
     const models=[...new Set(records().filter(r=>family(r.model,config?.mapping)===id).map(r=>r.model))].sort();
     dialog.style.setProperty('--role',color);
     dialog.querySelector('.profile-sheet').innerHTML=`
@@ -133,6 +134,10 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
         <q>${quote}</q>
         <h3>${icon('team')}角色设定</h3>
         <p>${p.story}</p><p>${p.habit}</p>
+        <div class="workstation">
+          <span aria-hidden="true" style="background-position:${100*x/1024}% ${100*y/768}%"></span>
+          <div><b>${station.name}</b><p>${station.gear}</p></div>
+        </div>
         <h3>${icon('layers')}模型介绍 <span>${p.maker}</span></h3>
         <p>${p.model}</p>
         <div class="example"><b>${p.url?'可以这样问':'认领记录'}</b>${p.example}</div>
@@ -210,6 +215,9 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
       ${page.rows.map((r,i)=>`<tr><td>${memberButton(r.id,`<span class="rank-dot">${r[metric]>0?page.offset+i+1:'—'}</span>${members[r.id][0]}`)}</td><td class="strong">${value(r)}</td>${metric!=='requests'?`<td>${r.requests.toLocaleString()}</td>`:''}${metric!=='tokens'?`<td>${r.tokens.toLocaleString()}</td>`:''}</tr>`).join('')}</tbody></table></div>
       ${page.controls}<p class="rank-note">${note}</p></article>`;
   }
+  function workload(p){
+    return [p.active?'工作 '+p.active:'',p.waiting?'等待 '+p.waiting:''].filter(Boolean).join(' · ')||roles[p.status];
+  }
   function live(){
     if(!online)return '正在查看伙伴状态…';
     const current=state.pets.filter(p=>p.count);
@@ -217,7 +225,7 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
       const left=Math.max(0,Math.ceil((previewEnd-Date.now())/1000));
       return `场景预演中${left?` · 剩余 ${left}s`:''} · 不计入统计`;
     }
-    return current.length?current.map(p=>p.name+' × '+p.count+' '+roles[p.status]).join('　'):'暂时没有活跃任务';
+    return current.length?current.map(p=>p.name+' '+workload(p)).join('　'):'暂时没有活跃任务';
   }
 const homePlayer=reactionPlayer($('#welcome'));
   const order=['deepseek',...ids.filter(id=>id!=='deepseek')];
@@ -332,12 +340,12 @@ const homePlayer=reactionPlayer($('#welcome'));
   function working(){
     const all=online?state.pets:[],active=all.filter(p=>p.count);
     const count=active.length+(state?.hiddenCount||0);
-    const label=!online?'正在连接':state.demo?'场景预演':active.length?'正在工作':'休息中';
+    const label=!online?'正在连接':state.demo?'场景预演':active.some(p=>p.active)?'正在工作':active.length?'等待中':'休息中';
     return `<section class="panel now" id="working"><div class="line"><h2><i class="pulse"></i>${label}${count&&online?`<em>${count}</em>`:''}</h2>${more('crew','全部伙伴')}</div>
       <div class="jobs">${(active.length?active:all).map(p=>memberButton(p.id,`
         <span class="face">${art(p.id,true)}</span><span><strong>${members[p.id][0]}</strong>
-        <small>${p.sources?.length?esc(p.sources.join('、'))+' · ':''}${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+p.count+' 个任务':''}</small></span>
-        ${p.count?'<i class="beats"><i></i><i></i><i></i><i></i></i>':''}<time>${p.count?(p.minutes?'今日 '+p.minutes+' 分钟':roles[p.status]):'随时待命'}</time>`,'job')).join('')}
+        <small>${p.sources?.length?esc(p.sources.join('、'))+' · ':''}${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+workload(p):''}</small></span>
+        ${p.active?'<i class="beats"><i></i><i></i><i></i><i></i></i>':''}<time>${p.count?(p.minutes?'今日 '+p.minutes+' 分钟':roles[p.status]):'随时待命'}</time>`,'job')).join('')}
         ${online&&state.hiddenCount?`<a class="more" href="#settings">另有 ${state.hiddenCount} 位未显示，调整人数 ${icon('right')}</a>`:''}</div></section>`;
   }
   function previewStage(){
@@ -359,7 +367,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     return `<div class="stage-note"><span>${live()}</span><span>${desktop?'桌面版':'浏览器预览'}</span></div><div class="actors">
       ${(state?.pets||[]).map(p=>`<figure class="actor ${p.status} ${p.action}">${p.line?`<q>${esc(p.line)}</q>`:''}
       ${p.id===state.crown?'<b class="award-star">♛</b>':''}${memberButton(p.id,art(p.id,true))}
-      <figcaption>${p.name} · ${actions[p.action]||pauses[p.action]||roles[p.status]}${p.count>1?' × '+p.count:''}</figcaption></figure>`).join('')}</div>`;
+      <figcaption>${p.name} · ${actions[p.action]||pauses[p.action]||roles[p.status]}${p.count?' · '+workload(p):''}</figcaption></figure>`).join('')}</div>`;
   }
   function settings(){
     const s=config;

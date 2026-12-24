@@ -31,6 +31,19 @@ export function preferences(change){
   }
   return output;
 }
+const closingLines={
+  gpt:'奖杯擦亮了，再赢一局？',
+  deepseek:'雷达关好，便当开动！',
+  gemini:'今天轮到我抱你啦。',
+  claude:'留了一杯红茶给你。',
+  grok:'呼——这局打得痛快！',
+  qwen:'今日收笔，扇底生风。',
+  kimi:'折好这一页，听一小段吧。',
+  glm:'归档完毕，钥匙在这儿。',
+  minimax:'卡！再看一遍最后一帧。',
+  doubao:'下次开播，还要来哦！',
+  intern:'都勾完了，眯一下就好……'
+};
 const lines={
   done:['收工，伸个懒腰！','这一轮完成啦。'],error:['这次没成功，我先停一下。'],stop:['好，先停在这里。'],
   join:['一起开工吧。','给我留个位置！'],busy:['两只手快不够用啦！','这边也交给我。'],
@@ -53,6 +66,10 @@ export class Office {
     this.stats=stats;
     this.random=random;
     this.tasks=new Map();
+    this.desks=new Map();
+    this.ended=new Map();
+    this.round=0;
+    this.lastItems=new Map();
     this.effects=new Map();
     this.residents=new Map();
     this.lastHandoff=new Map();
@@ -67,7 +84,7 @@ export class Office {
   // Integrate elapsed evidence once per family. Never grant speculative future seconds.
   tick(now){
     if(now<this.lastTick || (this.lastTick && now-this.lastTick>60000)){
-      this.tasks.clear();this.effects.clear();this.residents.clear();this.finish=null;
+      this.tasks.clear();this.desks.clear();this.ended.clear();this.effects.clear();this.residents.clear();this.finish=null;
     }
     const spans=new Map();
     for(const [key,t] of this.tasks){
@@ -75,7 +92,7 @@ export class Office {
       if(this.lastTick&&end>this.lastTick)spans.set(t.id,Math.max(spans.get(t.id)||0,Math.min(now,end)));
       if(now>=end+1000*this.settings.waitToIdleSec){
         this.tasks.delete(key);
-        if(!this.count(t.id))this.residents.delete(t.id);
+        if(!this.count(t.id))this.forget(t.id);
       }
     }
     for(const [id,end] of spans){
@@ -89,10 +106,58 @@ export class Office {
       }
     }
     this.lastTick=now;
+    for(const [key,end] of this.ended)if(now>=end)this.ended.delete(key);
+    for(const [id,desk] of this.desks){
+      if(!this.count(id)){
+        if(!desk.leave||now>=desk.leave)this.desks.delete(id);
+      }else this.updateDesk(id,now);
+    }
     for(const [id,fx] of this.effects)if(fx.until<=now)this.effects.delete(id);
     for(const [id,end] of this.residents)if(end<=now&&!this.count(id))this.residents.delete(id);
   }
   count(id){return [...this.tasks.values()].filter(t=>t.id===id).length;}
+  forget(id){
+    this.residents.delete(id);this.effects.delete(id);this.desks.delete(id);
+    if(this.finish?.id===id)this.finish=null;
+  }
+  // The number on the badge is live. Only the furniture gets a grace period.
+  updateDesk(id,now){
+    const tasks=[...this.tasks.values()].filter(t=>t.id===id);
+    if(!tasks.length)return;
+    const active=tasks.filter(t=>t.waitAt>now).length;
+    let d=this.desks.get(id);
+    const next=Math.min(4,active);
+    if(!d){
+      const last=this.lastItems.get(id);
+      const item=last===undefined?Math.floor(this.random()*3):(last+1+Math.floor(this.random()*2))%3;
+      this.lastItems.set(id,item);
+      d={round:++this.round,item,level:next||1,changed:now};
+      this.desks.set(id,d);
+    }
+    const resumed=!!d.leave||!d.active;
+    if(!active||next>=d.level||resumed)d.lowerAt=0;
+    else d.lowerAt||=now+15000;
+    if(active&&(resumed||next>d.level||(d.lowerAt&&now>=d.lowerAt))){
+      if(next>d.level||resumed)d.changed=now;
+      d.level=next;d.lowerAt=0;
+    }
+    d.active=active;d.finished=0;d.leave=0;
+    if(active<2&&this.effects.get(id)?.kind==='busy')this.effects.delete(id);
+    return d;
+  }
+  // Remapping a model must not refresh its activity deadline or simulate an arrival.
+  remap(now=Date.now()){
+    this.tick(now);
+    for(const task of this.tasks.values()){
+      const id=family(task.model,this.settings.mapping);
+      if(task.id===id)continue;
+      const previous=task.id;
+      task.id=id;
+      if(!this.count(previous))this.forget(previous);
+      this.residents.set(id,Infinity);this.updateDesk(id,now);
+    }
+    this.finish=null;
+  }
   effect(id,kind,now,text='',duration=3500){
     const old=this.effects.get(id);
     // A phase transition supersedes the old pose. Decorative effects cannot interrupt it.
@@ -102,37 +167,57 @@ export class Office {
     this.lastLines.set(id,line);
     this.effects.set(id,{kind,line,since:now,until:now+duration,serial:++this.seq});
   }
-  event({key,model,kind,source,turn,running=false},now=Date.now()){
+  event(event,now=Date.now()){
     this.tick(now);
-    let old=this.tasks.get(key);
+    let {key,model,kind,source,turn,running=false,execution,waiting=false}=event;
+    // Billing rows, including late accounting after completion, never open a desk.
+    if(kind==='recent'||!key)return;
     const closing=['done','error','stop'].includes(kind);
-    if(closing&&(!old||(turn&&old.turn&&turn!==old.turn)))return;
-    if(old&&model&&old.id==='intern'&&family(model,this.settings.mapping)!=='intern'){
-      const id=family(model,this.settings.mapping);
-      this.tasks.delete(key);
-      if(!this.count('intern')){this.residents.delete('intern');this.effects.delete('intern');}
-      if(closing){
-        old={...old,id,model};
-        this.finish=null;
-      }else old=null;
-    }
-    if(kind==='recent'){
-      const id=family(model,this.settings.mapping);
-      if(!this.count(id)){
-        this.residents.set(id,now+10000);
-        this.effect(id,'recent',now);
+    const terminal=execution?JSON.stringify(['run',execution]):turn?JSON.stringify(['turn',key,turn]):null;
+    const sourceTurn=turn?JSON.stringify(['turn',key,turn]):null;
+    if(this.ended.has(terminal)||this.ended.has(sourceTurn))return;
+    // Merge only an explicit shared execution identity, never a model, parent or time window.
+    const alias=key;
+    let old=this.tasks.get(key);
+    if(!old){
+      for(const [other,t] of this.tasks){
+        if(t.aliases.has(alias)||execution&&t.execution===execution){old=t;key=other;break;}
       }
-      return;
+    }
+    const mirrored=old&&old.source!==source&&execution&&old.execution===execution;
+    if(old&&turn&&old.turn&&turn!==old.turn&&!mirrored&&kind!=='start')return;
+    if(closing&&!old)return;
+    if(old&&kind==='start'&&turn&&old.turn&&old.turn!==turn&&!mirrored){
+      this.ended.set(JSON.stringify(['turn',alias,old.turn]),now+120000);
+    }
+    model=model||old?.model||'';
+    const id=family(model,this.settings.mapping);
+    const corrected=old&&old.id!==id;
+    if(corrected){
+      this.tasks.delete(key);
+      if(!this.count(old.id))this.forget(old.id);
+      else this.updateDesk(old.id,now);
+      this.finish=null;
     }
     if(closing){
       this.tasks.delete(key);
-      const {id}=old;
+      if(terminal)this.ended.set(terminal,now+120000);
+      if(old.turn)this.ended.set(JSON.stringify(['turn',key,old.turn]),now+120000);
+      if(old.execution)this.ended.set(JSON.stringify(['run',old.execution]),now+120000);
       if(this.count(id)){
-        if(this.count(id)===1&&this.effects.get(id)?.kind==='busy')this.effects.delete(id);
+        this.updateDesk(id,now);
+        if(kind!=='done')this.effect(id,kind,now,'',1600);
         return;
       }
-      this.residents.set(id,Math.max(old.start+this.settings.minStaySec*1000,now+this.settings.doneToLeaveSec*1000));
-      this.effect(id,kind,now);
+      const stay=now+this.settings.doneToLeaveSec*1000;
+      this.residents.set(id,Math.max(old.start+this.settings.minStaySec*1000,stay));
+      const d=this.desks.get(id);
+      if(kind==='done'&&d&&stay>now&&!corrected){
+        d.active=0;d.lowerAt=0;d.finished=now;
+        d.leave=Math.min(stay,now+19400+Math.floor(this.random()*15001));
+      }else this.desks.delete(id);
+      if(corrected){if(!this.count(id))this.forget(id);return;}
+      this.effect(id,kind,now,kind==='done'?closingLines[id]:'');
       if(kind==='done'){
         if(this.finish&&this.finish.id!==id&&now-this.finish.at<2500&&old.start<this.finish.at){
           for(const who of [id,this.finish.id])this.effect(who,'highfive',now);
@@ -141,26 +226,34 @@ export class Office {
       }
       return;
     }
-    model=model||old?.model||'';
-    const id=family(model,this.settings.mapping);
-    if(old&&old.id!==id){
-      this.tasks.delete(key);
-      if(!this.count(old.id)){this.effects.delete(old.id);this.residents.delete(old.id);}
-    }
-    const same=old?.id===id, count=this.count(id);
-    // Explicit in-progress markers can precede the first token by over a minute.
-    // Bound them so a crashed client cannot keep a pet at work indefinitely.
-    const waitAt=now+1000*Math.max(this.settings.idleToWaitSec,running?120:0);
-    this.tasks.set(key,{id,model,source,at:now,waitAt,start:same?old.start:now,turn:turn||old?.turn});
+    const previous=this.desks.get(id);
+    const wasWorking=previous?.active||0, resuming=!!previous?.leave;
+    // Waiting for children is not processing. Keep the parent available for a resume.
+    const waitAt=waiting?now:now+1000*Math.max(this.settings.idleToWaitSec,running?120:0);
+    const aliases=old?.aliases||new Set();
+    aliases.add(alias);
+    const sources=old?.sources||new Set();
+    if(source)sources.add(source);
+    const newTurn=!!(old&&turn&&old.turn&&old.turn!==turn&&!mirrored);
+    this.tasks.set(key,{id,model,source:mirrored?old.source:source,at:now,waitAt,
+      start:newTurn?now:old?.start??now,turn:mirrored?old.turn:turn||old?.turn,
+      aliases,sources,execution:execution||(newTurn?undefined:old?.execution)});
     this.residents.set(id,Infinity);
-    if(same)return;
+    const desk=this.updateDesk(id,now);
+    if(corrected||resuming||event.restored){
+      if(resuming)this.effects.delete(id);
+      this.finish=null;
+      return;
+    }
+    if(waiting||old&&desk.active<=wasWorking)return;
     const prev=this.finish;
-    if(id!=='intern')this.finish=null;
+    this.finish=null;
     const gap=prev?now-prev.at:Infinity;
     const pair=prev?.id+'-'+id;
-    if(count)this.effect(id,'busy',now);
-    else if(!old && id!=='intern' && prev&&prev.id!==id && this.tasks.size===1 && this.residents.has(prev.id) &&
-      gap<this.settings.handoffWindowSec*1000 && (gap<=10000||this.random()<.45) &&
+    if(desk.active>1)this.effect(id,'busy',now);
+    else if(old)return;
+    else if(id!=='intern'&&prev&&prev.id!==id&&this.tasks.size===1&&this.residents.has(prev.id)&&
+      gap<this.settings.handoffWindowSec*1000&&(gap<=10000||this.random()<.45)&&
       now-(this.lastHandoff.get(pair)??-Infinity)>=180000){
       this.lastHandoff.set(pair,now);
       this.residents.set(prev.id,Math.max(this.residents.get(prev.id),now+3500));
@@ -206,9 +299,14 @@ export class Office {
       const current=tasks.filter(t=>t.id===id);
       const fx=this.effects.get(id);
       const status=current.length?(current.some(t=>now<t.waitAt)?'work':'wait'):'idle';
-      const model=current[0]?.model;
-      const sources=[...new Set(current.map(t=>t.source).filter(Boolean))];
-      return {id,count:current.length,status,sources,model:/^[a-z0-9_+.:@/-]{1,100}$/i.test(model||'')?model:'',
+      const model=(current.find(t=>t.waitAt>now)||current[0])?.model;
+      const sources=[...new Set(current.flatMap(t=>[...t.sources]))];
+      const desk=this.desks.get(id);
+      const active=desk?.active||0,waiting=current.length-active;
+      const phase=desk?.leave?(now-desk.finished<4400?'finishing':'rest'):status;
+      return {id,count:current.length,active,waiting,status,sources,phase,
+        level:desk?.level||0,round:desk?.round||0,item:desk?.item??0,changed:desk?.changed||0,
+        finished:desk?.finished||0,leave:desk?.leave||0,model:/^[a-z0-9_+.:@/-]{1,100}$/i.test(model||'')?model:'',
         action:fx?.kind||'',serial:fx?.serial||0,until:fx?.until||0,
         line:cfg.dialogue&&cfg.mode!=='quiet'?fx?.line||'':''};
     });
@@ -230,8 +328,11 @@ export function preview(id,peer,scene,now,settings){
   const view=office.snapshot(now);
   for(const p of view.pets){
     if(scene==='sleep'||scene==='wait'){
-      p.action=scene;p.status=scene;p.line='';p.count=scene==='sleep'?0:1;
+      p.action=scene;p.status=scene;p.phase=scene;p.line='';p.count=scene==='sleep'?0:1;
+      p.active=0;p.waiting=p.count;p.level=p.count;
     }
+    if(scene==='done'&&p.finished)p.leave=now+8000;
+    if(scene==='busy'||scene==='start')p.changed=now;
     p.serial=now;p.until=now+9000;
   }
   return {...view,crown:scene==='crown'?id:'',demo:scene,expires:now+9000};

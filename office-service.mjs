@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {Office,preview,preferences} from './state-engine.mjs';
-import {dayKey,leaderboard,members} from './public/members.js';
+import {dayKey,leaderboard,members,workstations} from './public/members.js';
 import {reactions} from './public/reactions.js';
 import {watchActivity,watchAntigravity} from './watcher.mjs';
 
@@ -78,6 +78,7 @@ export async function officeService(dir,rescan,desktop){
       crown:settings.crowns?(demo?demo.crown:board.crown):'',
       pets:view.pets.map(p=>({...p,line:settings.dialogue&&settings.mode!=='quiet'?p.line:'',name:members[p.id][0],color:members[p.id][1],
         tapLines:desktop?tapLines[p.id]:undefined,
+        desk:desktop?workstations[p.id].tile:undefined,
         tokens:board.list.find(r=>r.id===p.id)?.tokens||0,
         minutes:Math.floor((office.stats[day]?.[p.id]||0)/60000)})),
       today:board.list.map(({id,tokens,requests})=>({id,tokens,requests}))});
@@ -180,12 +181,13 @@ export async function officeService(dir,rescan,desktop){
             // for the post-task stay, but never displaces ongoing work.
             if(!office.tasks.size&&['idleFirst','idleSecond','idlePetCount'].some(k=>k in edit)){
               office.residents.clear();
+              office.desks.clear();
               office.effects.clear();
               office.finish=null;
               office.nextBreak=Date.now()+12000;
             }
             if(edit.mapping){
-              for(const [key,t] of [...office.tasks])office.event({...t,key,kind:'activity'});
+              office.remap();
               rank(Date.now());
             }
             publish();

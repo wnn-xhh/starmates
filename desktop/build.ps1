@@ -59,16 +59,17 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
-    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png','paging.js')) {
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png','paging.js','workstations.png','desk-helpers.png','desk-equipment.png','office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png','office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png','office-pose-0.png','office-pose-1.png','office-pose-2.png','office-final-grok.png','office-final-claude.png','office-final-doubao.png')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
     }
+    Copy-Item -LiteralPath (Join-Path $root 'CREDITS.md') -Destination $notices
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $icon = Join-Path $PSScriptRoot 'StarMates.ico'
     $versionSource = Join-Path $work 'Version.cs'
     [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyVersion("{0}.0")][assembly: System.Reflection.AssemblyFileVersion("{0}.0")]' -f $version))
     $common = @('/nologo','/codepage:65001','/optimize+','/target:winexe','/platform:x64',"/win32icon:$icon",
         "/resource:$PSScriptRoot\update-key.xml,update-key.xml",'/r:System.Windows.Forms.dll')
-    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\StarMates.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\StarMates.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" "$PSScriptRoot\Tray.cs" "$PSScriptRoot\PetWindow.cs" "$PSScriptRoot\Characters.cs" $versionSource
+    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\StarMates.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\StarMates.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" "$PSScriptRoot\Tray.cs" "$PSScriptRoot\PetWindow.cs" "$PSScriptRoot\Characters.cs" "$PSScriptRoot\DeskHelpers.cs" "$PSScriptRoot\OfficeTeam.cs" "$PSScriptRoot\DeskShift.cs" $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Desktop launcher compilation failed.' }
     if ($Preview) {
         $target = Join-Path $releaseDir 'StarMates-Preview'
@@ -100,7 +101,12 @@ try {
     Copy-Item -LiteralPath $output -Destination $release -Force
     $digest = (Get-Digest $release).ToLowerInvariant()
     [IO.File]::WriteAllText("$release.sha256", "$digest  $name" + [Environment]::NewLine, [Text.Encoding]::ASCII)
+    if (Test-Path -LiteralPath "$release.sha256.sig") { Remove-Item -LiteralPath "$release.sha256.sig" }
     $signingKey = Join-Path $env:LOCALAPPDATA 'StarMates.Release\signing-key.dpapi'
+    # Existing release installations may still use the pre-rename directory.
+    if (!(Test-Path -LiteralPath $signingKey)) {
+        $signingKey = Join-Path $env:LOCALAPPDATA 'TokenScope.Release\signing-key.dpapi'
+    }
     if (Test-Path -LiteralPath $signingKey) {
         Add-Type -AssemblyName System.Security
         $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider ([Security.Cryptography.CspParameters]::new(24))

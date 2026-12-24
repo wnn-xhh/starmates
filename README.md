@@ -6,9 +6,13 @@
 
 ## Windows 桌面版
 
-**[下载伴工室 StarMates 2.0.1 安装包（Windows 10/11，64 位）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Setup-2.0.1-windows-x64.exe)**
+**[下载伴工室 StarMates 2.1.0 安装包（Windows 10/11，64 位）](https://github.com/wnn-xhh/starmates/releases/download/v2.1.0/StarMates-Setup-2.1.0-windows-x64.exe)**
 
-双击下载的安装包，按提示安装。最后勾选「打开 StarMates」，点击「完成」即可启动。
+[2.1.0 下载页与更新说明](https://github.com/wnn-xhh/starmates/releases/tag/v2.1.0) · [SHA-256 校验文件](https://github.com/wnn-xhh/starmates/releases/download/v2.1.0/StarMates-Setup-2.1.0-windows-x64.exe.sha256)
+
+新版提供 11 位伙伴的四级工位，每位从一级起就有动态助手。工作和等待分开计数，多任务保持原速。安装角色素材包后可看到随机生活用品、工作表情和收工动画。已有 2.0.1 角色包的用户可以继续使用。
+
+升级前请从系统托盘退出伴工室。双击下载的安装包，按提示安装。最后勾选「打开 StarMates」，点击「完成」即可启动。
 
 ## 安装角色素材包
 

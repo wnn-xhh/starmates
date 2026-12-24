@@ -33,7 +33,7 @@ function workBuddyEvent(e,state){
 }
 
 // Decode only activity metadata. File paths and session keys stay inside this module.
-export function decode(e,source,state){
+function parseEvent(e,source,state){
   if(source==='WorkBuddy')return workBuddyEvent(e,state);
   const p=e.payload||{}, msg=e.message||{};
   let kind,turn;
@@ -48,7 +48,8 @@ export function decode(e,source,state){
     else if(type==='error')kind='error';
     else if(!state.closed && (['token_usage_record','token_count','item_completed','exec_command_begin','exec_command_end'].includes(type)||
       (type==='response_item'&&/^(custom_tool_call|function_call|reasoning)/.test(p.type))))kind='activity';
-    turn=p.turn_id;
+    turn=p.turn_id||e.turn_id;
+    if(type==='response_item'&&['function_call_output','custom_tool_call_output'].includes(p.type)&&!state.closed)kind='activity';
   }else{
     if(e.sessionId)state.session=e.sessionId;
     if(msg.model && msg.model!=='<synthetic>')state.model=msg.model;
@@ -65,6 +66,54 @@ export function decode(e,source,state){
   if(!kind)return;
   state.closed=['done','stop','error'].includes(kind);
   return {kind,turn,model:state.model,source};
+}
+
+// A request/trace is normally a single model call, not a task. Only use an explicit
+// execution identifier to correlate two clients observing the same underlying run.
+const stable=v=>typeof v==='string'&&v.length<=256&&v.trim()?v:undefined;
+export function decode(e,source,state){
+  const data=e.providerData||e.payload||{};
+  const agent=source==='Claude Code'&&e.isSidechain?stable(e.agentId):undefined;
+  const child=agent||stable(data.subtask_id)||stable(data.subtaskId)||stable(e.subtaskId);
+  if(e.sessionId&&!child)state.session=e.sessionId;
+  if(child){
+    state.children??=new Map();
+    if(!state.children.has(child))state.children.set(child,{session:state.session});
+    if(state.children.size>256)state.children.delete(state.children.keys().next().value);
+  }
+  const channel=child?state.children.get(child):state;
+  const previous=channel.turn;
+  // A delayed terminal from a previous turn must not close the decoder itself.
+  if(source==='Codex'&&previous&&data.turn_id&&data.turn_id!==previous&&
+      ['task_complete','turn_completed','turn_aborted','task_cancelled','error'].includes(data.type||e.type))return;
+  const event=parseEvent(e,source,channel);
+  if(!event)return;
+  const {kind,turn}=event;
+  if(kind==='start'&&(!turn||turn!==previous))channel.delegated=false;
+  if(turn)channel.turn=turn;
+  else if(source==='Codex'&&channel.turn)event.turn=channel.turn;
+  if(!channel.session&&e.sessionId)channel.session=e.sessionId;
+  const tool=data.name||e.name;
+  const waitingTool=(data.type==='function_call'||e.type==='function_call')&&
+    ['wait_agent','wait_for_agent','wait_for_agents'].includes(tool);
+  const content=e.message?.content;
+  const waitingClaude=source==='Claude Code'&&Array.isArray(content)&&
+    content.some(c=>c?.type==='tool_use'&&['Task','Agent'].includes(c.name)&&!c.input?.run_in_background);
+  const type=data.type||e.type;
+  if(waitingTool||waitingClaude||data.waitingForChildren===true||e.waitingForChildren===true)channel.delegated=true;
+  else if(!['token_usage_record','token_count','item_completed'].includes(type))channel.delegated=false;
+  if(channel.delegated)event.waiting=true;
+  const execution=stable(e.executionId)||stable(data.executionId)||stable(data.execution_id);
+  if(execution)event.execution=execution;
+  if(child){
+    event.branch=child;
+    event.session=channel.session||state.session;
+  }
+  return event;
+}
+
+export function activityKey(event,source,session){
+  return source+':'+(event.branch?JSON.stringify([session,event.branch]):session);
 }
 
 export function watchActivity(emit, roots=[
@@ -103,15 +152,19 @@ export function watchActivity(emit, roots=[
             try{e=JSON.parse(line+block.slice(pos,end));}catch{}
             if(e){
               const at=typeof e.timestamp==='number'?(e.timestamp<1e11?e.timestamp*1000:e.timestamp):Date.parse(e.timestamp);
+              // Some Claude versions omit agentId in the sidechain but keep a dedicated agent file.
+              if(source==='Claude Code'&&e.isSidechain&&!e.agentId&&path.basename(path.dirname(file))==='subagents')
+                e.agentId=path.basename(file,'.jsonl');
               const event=decode(e,source,t.state);
               if(!stopped&&event){
-                const key=source+':'+(t.state.session||file);
+                const session=event.session||t.state.session||file;
+                const key=activityKey(event,source,session);
                 if(at>=start&&Math.abs(Date.now()-at)<30000){
                   resume=null;
                   emit({...event,key});
                 }else if(source==='WorkBuddy'&&!t.initialized){
                   // Restore only the last unfinished event, never replay a closed turn.
-                  resume=event.running&&at>=start-60000&&at<start?{...event,key}:null;
+                  resume=event.running&&at>=start-60000&&at<start?{...event,key,restored:true}:null;
                 }
               }
             }
@@ -204,7 +257,7 @@ export function watchAntigravity(emit,roots=['antigravity','antigravity-ide'].ma
       // A short request can start and finish between two notifications.
       emit({key,model,source:'Antigravity',kind:'activity'});
     }
-    emit({key,model,kind,running,source:'Antigravity'});
+    emit({key,model,kind,running,source:'Antigravity',restored:at<started});
   }
   function queue(file,retry=0){
     if(stopped||pending.has(file))return;

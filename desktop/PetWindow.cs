@@ -242,8 +242,8 @@ internal sealed class PetWindow : Form {
         foreach(var p in scene.pets){
             Characters.Tap active;
             if(taps.TryGetValue(p.id,out active)&&now>=active.until)taps.Remove(p.id);
-            if(p.count>0)fps=30;
-            if(p.count>0||!String.IsNullOrEmpty(p.action))idle=false;
+            if(p.active>0||p.phase=="finishing"||p.phase=="rest")fps=30;
+            if(p.count>0||p.level>0||!String.IsNullOrEmpty(p.action))idle=false;
         }
         if(now>nextMove){
             nextMove=now+(cfg.mode=="playful"?16000:38000);
@@ -282,7 +282,7 @@ internal sealed class PetWindow : Form {
                 }
                 string speech=cfg.dialogue?p.line:"";
                 if(tap!=null)speech=cfg.dialogue&&cfg.mode!="quiet"?tap.line:"";
-                else if(hover&&pendingId!=p.id)speech=(!String.IsNullOrEmpty(p.model)?p.model:p.name)+" · "+p.count+" 个任务\n"+p.tokens.ToString("N0")+" Token · "+p.minutes+" 分钟";
+                else if(hover&&pendingId!=p.id)speech=(!String.IsNullOrEmpty(p.model)?p.model:p.name)+" · "+(p.waiting>0?"工作 "+p.active+" · 等待 "+p.waiting:p.count+" 个任务")+"\n"+p.tokens.ToString("N0")+" Token · "+p.minutes+" 分钟";
                 if(scene.demo!=null&&tap==null)speech="预演  "+speech;
                 if(!String.IsNullOrEmpty(speech))Balloon(g,speech,tap!=null);
                 var body=g.Save();
@@ -293,7 +293,7 @@ internal sealed class PetWindow : Form {
                 if(!cfg.paused)g.TranslateTransform(0,y);
                 if(art.Draw(g,p,action,scene.crown==p.id,frame,cfg.mode,walking?gait:null,tap)&&action!="sleep")fps=Math.Max(fps,30);
                 g.Restore(body);
-                string label=p.name+(p.count>1?" ×"+p.count:"")+(i==0&&scene.hiddenCount>0?"  +"+scene.hiddenCount:"");
+                string label=p.name+(p.waiting>0?(p.active>0?" ×"+p.active:"")+" 等待"+p.waiting:p.count>1?" ×"+p.count:"")+(i==0&&scene.hiddenCount>0?"  +"+scene.hiddenCount:"");
                 Badge(g,label);
                 g.Restore(state);
             }

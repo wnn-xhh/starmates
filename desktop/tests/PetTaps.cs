@@ -52,13 +52,112 @@ internal static class PetTaps {
         }
         Console.WriteLine("Verified clip rendering and 3 rounds per member: "+pets.Length);
     }
+    static void TestDesks(Characters art,Pet[] pets,string file){
+        var colors=new HashSet<int>();
+        using(var preview=new Bitmap(4*260,3*244))
+        using(var canvas=Graphics.FromImage(preview))
+        using(var frame=new Bitmap(200,250))
+        using(var g=Graphics.FromImage(frame)){
+            canvas.Clear(Color.FromArgb(245,245,255));
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            for(int i=0;i<pets.Length;i++){
+                var p=pets[i];
+                foreach(string status in new[]{"idle","wait","work","busy","start"}){
+                    p.count=status=="idle"?0:status=="busy"?4:1;
+                    p.status=p.count==0?"idle":status=="wait"?"wait":"work";
+                    g.Clear(Color.Transparent);
+                    art.Draw(g,p,status=="busy"||status=="start"?status:"",false,1050);
+                    Check((frame.GetPixel(40,208).A>128)==(p.count!=0),"desk visibility "+p.id+" "+status);
+                    if(status!="work")continue;
+                    Check(colors.Add(frame.GetPixel(56,202).ToArgb()),"repeated desk "+p.id);
+                    int offset=i/4==pets.Length/4?(4-pets.Length%4)*130:0;
+                    int x=i%4*260+offset,y=i/4*244;
+                    canvas.DrawImageUnscaled(frame,x+30,y-37);
+                    using(var f=new Font("Microsoft YaHei UI",12,FontStyle.Bold))
+                    using(var fmt=new StringFormat{Alignment=StringAlignment.Center})
+                        canvas.DrawString(p.name,f,Brushes.MidnightBlue,new RectangleF(x,y+196,260,36),fmt);
+                }
+                p.status="idle";p.count=0;
+            }
+            preview.Save(file,System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Console.WriteLine("Verified unique workstations: "+colors.Count);
+    }
+    static int[] Sample(DeskHelpers h,string id,int level,long ms,bool active){
+        using(var frame=new Bitmap(200,250))
+        using(var g=Graphics.FromImage(frame)){
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            h.Front(g,id,level,ms,active);
+            var pixels=new int[frame.Width*frame.Height];
+            int area=0;
+            for(int y=0;y<frame.Height;y++)for(int x=0;x<frame.Width;x++){
+                var c=frame.GetPixel(x,y);
+                if(c.A<40)continue;
+                Check(y>=150&&y<228&&x>0&&x<199,"helper crossed cell or badge "+id);
+                pixels[y*frame.Width+x]=c.ToArgb();
+                area++;
+            }
+            Check(area>250,"missing helper "+id);
+            return pixels;
+        }
+    }
+    static void TestShift(Characters art,Pet[] pets){
+        using(var frame=new Bitmap(200,250))
+        using(var g=Graphics.FromImage(frame)){
+            foreach(var p in pets){
+                p.status="work";p.phase="work";p.action="";
+                long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                for(int level=1;level<=4;level++){
+                    p.count=p.active=p.level=level;p.item=(level-1)%3;p.changed=now-500;
+                    g.Clear(Color.Transparent);
+                    Check(art.Draw(g,p,"",false,500),p.id+" live tier");
+                    Check(frame.GetPixel(100,205).A>80,p.id+" invisible desk");
+                }
+                p.count=p.active=0;p.status="idle";p.leave=now+20000;
+                foreach(int t in new[]{250,1250,2100,2950,4800}){
+                    p.finished=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-t;
+                    p.phase=t<4400?"finishing":"rest";
+                    g.Clear(Color.Transparent);
+                    Check(art.Draw(g,p,t<3500?"done":"",false,t),p.id+" finish");
+                    Check(frame.GetPixel(100,205).A>80,p.id+" missing rest desk");
+                }
+                p.level=p.item=0;p.phase=null;p.changed=p.finished=p.leave=0;
+            }
+            var images=(Dictionary<string,Bitmap>)Field(art,"shiftArt");
+            foreach(var pair in images)Check(pair.Value!=null,"bad artwork "+pair.Key);
+            Check(images.Count==10,"missing artwork: "+images.Count);
+            Console.WriteLine("Verified live tiers, 11 finishing sequences, rest and artwork");
+        }
+    }
+    static void TestHelpers(Pet[] pets){
+        using(var h=new DeskHelpers()){
+            foreach(var p in pets){
+                string id=p.id;
+                Check(DeskHelpers.Supports(id),"unmapped companion "+id);
+                for(int level=1;level<=4;level++){
+                    h.Prepare("public",id,level);
+                    var first=Sample(h,id,level,0,true);
+                    Check(!System.Linq.Enumerable.SequenceEqual(first,Sample(h,id,level,205,true)),"frozen "+id);
+                    Check(System.Linq.Enumerable.SequenceEqual(first,Sample(h,id,level,6000,true)),"loop "+id);
+                    Check(System.Linq.Enumerable.SequenceEqual(Sample(h,id,level,0,false),Sample(h,id,level,205,false)),"rest "+id);
+                }
+            }
+            foreach(var p in pets)for(int t=0;t<6000;t+=125)Sample(h,p.id,1,t,true);
+        }
+        Console.WriteLine(pets.Length+" helpers x 4 levels, loop, rest and patrol bounds OK");
+    }
     [STAThread] static int Main(string[] args){
         try{
             var pets=new JavaScriptSerializer().Deserialize<Pet[]>(File.ReadAllText(args[0]));
+            TestHelpers(pets);
             int opened=0;
             using(var window=new PetWindow(delegate{},delegate{opened++;})){
                 var art=(Characters)Field(window,"art");
                 typeof(Characters).GetField("root",Private).SetValue(art,Path.GetFullPath(args[1]));
+                typeof(Characters).GetField("deskFile",Private).SetValue(art,Path.GetFullPath("public/workstations.png"));
+                TestDesks(art,pets,".build/workstations.png");
+                TestShift(art,pets);
                 TestClips(art,pets);
                 var a=Array.Find(pets,p=>p.id=="deepseek");
                 var b=Array.Find(pets,p=>p.id=="claude");

@@ -18,7 +18,10 @@ internal class PetConfig {
 internal class Pet {
     public string id, name, color, status, action, line, model;
     public string[] tapLines;
-    public int count, minutes;
+    public int[] desk;
+    public int count, active, waiting, level, round, item, minutes;
+    public string phase;
+    public long changed, finished, leave;
     public long serial, tokens, until;
 }
 internal class Scene {

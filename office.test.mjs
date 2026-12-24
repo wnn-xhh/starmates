@@ -6,7 +6,7 @@ import os from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Office,preview,scenarios,preferences} from './state-engine.mjs';
 import {decode,watchActivity} from './watcher.mjs';
-import {family,leaderboard,dayKey,members,profiles} from './public/members.js';
+import {family,leaderboard,dayKey,members,profiles,workstations} from './public/members.js';
 import {reactions,createPicker} from './public/reactions.js';
 import {motionAsset} from './office-service.mjs';
 
@@ -46,6 +46,18 @@ test('gallery only serves numbered motion frames and validated playback timings'
     await write({...clip,...invalid});
     assert.equal(await get(),undefined);
   }
+});
+
+test('each companion has a distinct desk and equipment in the shared atlas',()=>{
+  assert.deepEqual(Object.keys(workstations).sort(),Object.keys(members).sort());
+  const tiles=new Set(),equipment=new Set();
+  for(const {tile:[x,y],gear,name} of Object.values(workstations)){
+    assert.ok(name&&gear&&[0,512,1024].includes(x)&&[0,264,524,768].includes(y));
+    tiles.add(x+','+y);
+    equipment.add(gear);
+  }
+  assert.equal(tiles.size,Object.keys(members).length);
+  assert.equal(equipment.size,tiles.size);
 });
 
 test('every companion has lore and a model guide, with a separate explanation for the intern',()=>{

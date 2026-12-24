@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 // Optional data-only role packs. The built-in art is drawn locally without a font or image dependency.
-internal sealed class Characters {
+internal sealed partial class Characters {
 #pragma warning disable 0649 // Deserialized role metadata
     private sealed class Pack {
         public int schemaVersion;
@@ -79,6 +79,10 @@ internal sealed class Characters {
     private readonly Queue<string> order=new Queue<string>();
     private long bytes;
     private readonly string root=PackRoot();
+    private readonly string deskFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","public","workstations.png");
+    private Bitmap stations;
+    private readonly DeskHelpers companions=new DeskHelpers();
+    private bool triedStations;
     private static string PackRoot(){
         string dir=AppDomain.CurrentDomain.BaseDirectory;
         string local=Path.Combine(dir,"characters");
@@ -87,6 +91,9 @@ internal sealed class Characters {
     }
     private static readonly Color ink=Color.FromArgb(48,45,80);
     public void Reset(){
+        companions.Dispose();ClearShift();
+        if(stations!=null)stations.Dispose();
+        stations=null;triedStations=false;
         foreach(var bmp in images.Values)if(bmp!=null)bmp.Dispose();
         players.Clear();decks.Clear();packs.Clear();images.Clear();order.Clear();bytes=0;
     }
@@ -184,6 +191,15 @@ internal sealed class Characters {
         }else if(pack.bindings!=null&&pack.bindings.ContainsKey(key)){
             target=pack.bindings[key];
         }
+        if(key=="busy"&&mode!="quiet"&&pet.status=="work"){
+            string pose=DeskHelpers.UpgradePose(pet.id,pet.active>0?pet.active:pet.count);
+            var intro=GetClip(pack,pose);
+            // Play a single reaction, then get back to typing without speeding up.
+            if(intro!=null&&intro.Length()>0){
+                if(now-state.started>=intro.Length())return null;
+                target=pose;
+            }
+        }
         var clip=GetClip(pack,target);
         int duration=clip==null?0:clip.Length();
         long elapsed=now-state.started;
@@ -196,7 +212,7 @@ internal sealed class Characters {
     }
     private bool Packed(Graphics g,Pack pack,Pet p,string action,long ms,double stride=-1){
         if(pack==null)return false;
-        string fallback=p.status=="work"?(p.count>1?"type_fast":"type_normal"):p.status;
+        string fallback=p.status=="work"?"type_normal":p.status;
         string[] frames;
         if(pack.animations!=null)foreach(string key in new string[]{action,fallback,"idle"}){
             if(key!="" && pack.animations.TryGetValue(key,out frames)&&frames!=null&&frames.Length>0){
@@ -250,7 +266,7 @@ internal sealed class Characters {
         Box(g,c,65,143,70,63,21);
         Box(g,cream,83,151,34,47,10);
         Box(g,Color.FromArgb(255,190,81),92,173,16,14,3);
-        int lift=happy||action=="drag"||action=="stretch"?24:work?(int)(Math.Sin(ms/(p.count>1?49.0:86.0))*4):0;
+        int lift=happy||action=="drag"||action=="stretch"?24:work?(int)(Math.Sin(ms/86.0)*4):0;
         for(int j=0;j<2;j++){
             int x=j==0?51:124,off=lift*(work&&!happy&&j==0?-1:1);
             Box(g,light,x,156-off,25,34,12);
@@ -302,10 +318,121 @@ internal sealed class Characters {
         Box(g,Color.FromArgb(255,196,76),-10,-7,20,14,5);g.Restore(pin);
         g.Restore(state);
     }
+    // One stable desk per member. The character animates behind it, independently of task count.
+    private bool LoadStations(){
+        if(!triedStations){
+            triedStations=true;
+            try{
+                using(var atlas=new Bitmap(deskFile)){
+                    if(atlas.Width==1536&&atlas.Height==1024)
+                        stations=atlas.Clone(new Rectangle(0,0,1536,1024),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                }
+            }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        return stations!=null;
+    }
+    private void Workstation(Graphics g,Pet p,PointF anchor,long ms,bool animate){
+        LoadStations();
+        var tile=p.desk;
+        if(stations==null){
+            // Keep the pet usable even if an installation is missing the artwork.
+            Box(g,ColorTranslator.FromHtml(p.color),26,186,148,36,9);
+            Box(g,Color.White,23,181,154,9,4);
+            return;
+        }
+        int x=1024,y=768; // Spare cloud desk for an unknown member.
+        if(tile!=null&&tile.Length==2&&tile[0]>=0&&tile[0]<=1024&&tile[1]>=0&&tile[1]<=768){
+            x=tile[0];y=tile[1];
+        }
+        var state=g.Save();
+        float width=p.id=="intern"||p.id=="grok"?154:168;
+        float center=Math.Max(width/2,Math.Min(200-width/2,anchor.X));
+        float bottom=Math.Max(216,Math.Min(227,anchor.Y+32));
+        g.TranslateTransform(center-width/2,bottom-width/2);
+        g.ScaleTransform(width/512,width/512);
+        g.DrawImage(stations,new Rectangle(0,0,512,256),x,y,512,256,GraphicsUnit.Pixel);
+        if(animate)DeviceLights(g,p.id,ms/2100.0);
+        g.Restore(state);
+    }
+    // Coordinates are local to the illustrated tile. Keep effects off the face and name badge.
+    private static void DeviceLights(Graphics g,string id,double time){
+        float t=(float)(time%1);
+        float pulse=(float)Math.Sin(t*Math.PI);
+        Color light=Color.FromArgb((int)(225*pulse),255,255,247);
+        switch(id){
+            case "claude":
+                using(var pen=new Pen(light,5)){
+                    float steam=91-t*39;
+                    g.DrawBezier(pen,363,steam,344,steam-12,382,steam-18,362,steam-35);
+                }
+                break;
+            case "deepseek":
+                using(var pen=new Pen(light,4)){
+                    g.DrawEllipse(pen,201+t*10,201-t*35,12,12);
+                    g.DrawEllipse(pen,307-t*8,207-t*39,8,8);
+                }
+                break;
+            case "grok":
+                Dot(g,light,387,101-46*t,10,13);
+                break;
+            case "qwen":
+                using(var pen=new Pen(light,6))
+                    for(int i=0;i<3;i++)g.DrawLine(pen,215,75+i*11,215+56*Math.Max(0,Math.Min(1,t*4-i)),75+i*11);
+                break;
+            case "glm":
+                Dot(g,light,219+67*t,119,18,6);
+                break;
+            case "minimax":
+                Dot(g,Color.FromArgb(130+(int)(125*pulse),255,53,51),123,83,13,13);
+                break;
+            case "doubao":
+                using(var pen=new Pen(light,6)){
+                    for(int i=0;i<5;i++){
+                        float h=6+16*(float)Math.Abs(Math.Sin(time*10+i*1.5));
+                        g.DrawLine(pen,233+i*12,194-h/2,233+i*12,194+h/2);
+                    }
+                }
+                break;
+            default:
+                int x=268,y=95;
+                if(id=="gemini"){x=140+131*((int)time%3);y=80;}
+                else if(id=="kimi"){x=424;y=52;}
+                else if(id=="intern"){x=260;y=168;}
+                float r=pulse*17;
+                using(var pen=new Pen(light,5)){
+                    g.DrawLine(pen,x-r,y,x+r,y);g.DrawLine(pen,x,y-r,x,y+r);
+                }
+                break;
+        }
+    }
+    static void DrawCrown(Graphics g,Pack pack){
+            var pt=Anchor(pack,"crown",100,77);var state=g.Save();
+            g.TranslateTransform(pt.X,pt.Y);g.RotateTransform(-9);
+            Shape(g,Color.FromArgb(255,199,65),new Point(-18,4),new Point(-23,-18),new Point(-10,-10),new Point(0,-24),new Point(10,-10),new Point(23,-18),new Point(18,4));
+            Dot(g,Color.White,-3,-10,6,6);g.Restore(state);
+    }
     internal bool Draw(Graphics g,Pet p,string action,bool crown,long ms,string mode="normal",PetWalk gait=null,Tap tap=null){
         var pack=Get(p.id);
+        if(p.level>0&&tap==null&&gait==null&&action!="drag"&&action!="land"&&
+           action!="handoff"&&action!="receive"&&action!="highfive"&&action!="error"&&action!="stop"&&
+           DrawShift(g,p,ms,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),mode=="quiet")){
+            if(crown)DrawCrown(g,pack);
+            return true;
+        }
         var pose=tap==null?Motion(pack,p,action,ms,mode):TapPose(pack,p,tap,ms);
         bool moving=action=="walk"&&gait!=null;
+        bool seated=tap==null&&!moving&&(p.status=="work"||p.status=="wait");
+        int level=seated&&DeskHelpers.Supports(p.id)?Math.Max(1,Math.Min(4,p.level>0?p.level:p.count)):0;
+        if(level>0){
+            companions.Prepare(Path.GetDirectoryName(deskFile),p.id,level);
+            if(level==4)companions.Behind(g,p.id);
+        }
+        var seat=seated?g.Save():null;
+        if(seated){
+            // Hide the standing sprite's shoes behind the front panel, including on open-leg desks.
+            g.SetClip(new Rectangle(0,0,200,202),CombineMode.Intersect);
+            g.TranslateTransform(0,-5);
+        }
         var mirror=moving&&gait.Direction<0?g.Save():null;
         if(mirror!=null){g.TranslateTransform(200,0);g.ScaleTransform(-1,1);}
         if(pose!=null)g.DrawImage(pose,20,66,160,160);
@@ -323,24 +450,14 @@ internal sealed class Characters {
             Box(g,Color.White,66,158+bob,34,35,6);Box(g,Color.White,100,158+bob,34,35,6);
             using(var pen=new Pen(ink,2))for(int j=0;j<3;j++)g.DrawLine(pen,73,168+bob+j*6,93,168+bob+j*6);
         }
-        if(pose==null&&(p.status=="work"||p.status=="wait")){
-            int n=Math.Min(4,Math.Max(1,p.count));
-            var desk=Anchor(pack,"desk",100,190);
-            for(int i=0;i<n;i++){
-                var st=g.Save();
-                g.TranslateTransform(desk.X+(i-(n-1)/2f)*(n==4?42:50),desk.Y+(i%2)*4);
-                if(n>1)g.ScaleTransform(n==4?.58f:.72f,n==4?.65f:.8f);
-                Box(g,Color.FromArgb(87,94,144),-37,-21,74,44,6);
-                Box(g,Color.FromArgb(190,198,242),-40,18,80,7,3);
-                Dot(g,Color.White,-5,-7,10,10);g.Restore(st);
-            }
+        if(seated){
+            g.Restore(seat);
+            bool active=p.status=="work"&&mode!="quiet";
+            if(level>1)companions.Devices(g,p.id,level);
+            Workstation(g,p,Anchor(pack,"desk",100,195),ms,active);
+            if(level>0)companions.Front(g,p.id,level,ms,active);
         }
-        if(crown){
-            var pt=Anchor(pack,"crown",100,77);var state=g.Save();
-            g.TranslateTransform(pt.X,pt.Y);g.RotateTransform(-9);
-            Shape(g,Color.FromArgb(255,199,65),new Point(-18,4),new Point(-23,-18),new Point(-10,-10),new Point(0,-24),new Point(10,-10),new Point(23,-18),new Point(18,4));
-            Dot(g,Color.White,-3,-10,6,6);g.Restore(state);
-        }
+        if(crown)DrawCrown(g,pack);
         string mark=tap!=null?"":action=="error"?"!":p.status=="wait"?"?":action=="sleep"?"z":action=="highfive"?"★":"";
         if(mark!="")using(var f=new Font("Segoe UI",26,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString(mark,f,Brushes.DarkOrange,153,77);
         return pose!=null;

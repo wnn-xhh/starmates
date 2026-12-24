@@ -21,7 +21,7 @@ const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.j
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
 assets.set('/pricing.js','pricing.js');
 assets.set('/paging.js','paging.js');
-for(const name of ['members.js','office.js','reactions.js','office.css','studio.css','sea.png'])assets.set('/'+name,name);
+for(const name of ['members.js','office.js','reactions.js','office.css','studio.css','sea.png','workstations.png'])assets.set('/'+name,name);
 let snapshot, pricedWith, scanning, saving = Promise.resolve();
 const started=Date.now();
 let worker;
