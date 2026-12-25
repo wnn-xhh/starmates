@@ -10,23 +10,27 @@
 
 [2.1.0 下载页与更新说明](https://github.com/wnn-xhh/starmates/releases/tag/v2.1.0) · [SHA-256 校验文件](https://github.com/wnn-xhh/starmates/releases/download/v2.1.0/StarMates-Setup-2.1.0-windows-x64.exe.sha256)
 
-新版提供 11 位伙伴的四级工位，每位从一级起就有动态助手。工作和等待分开计数，多任务保持原速。安装角色素材包后可看到随机生活用品、工作表情和收工动画。已有 2.0.1 角色包的用户可以继续使用。
+新版提供 11 位伙伴的四级工位，每位从一级起就有动态助手。工作和等待分开计数，多任务保持原速。完整体验请安装 **2.1.0 主程序和下方的新版角色包**。主程序更新时不会覆盖你的角色文件。
 
 升级前请从系统托盘退出伴工室。双击下载的安装包，按提示安装。最后勾选「打开 StarMates」，点击「完成」即可启动。
 
 ## 安装角色素材包
 
-主程序自带简版形象。想看到截图里的 DeepSeek 立绘，下载 **A 包**即可。两个包可以单独安装，装齐后共有 11 位伙伴的立绘、Q 版形象、走路和待机动作，以及 99 组专属动作。
+主程序自带简版形象。想看到截图里的 DeepSeek 立绘，下载 **A 包**即可。两个包可以单独安装，角色分组与 2.0.1 相同。
+
+2.1.0 角色包保留了 99 组点击互动，新增 11 位伙伴各自的收工短动画，每人有 3 种生活用品搭配。桌宠在「标准」或「活泼」模式下待机时也会随机播放这些短动画。实际任务中的工位升降、工作表情和完整收工过程由 2.1.0 主程序实时绘制。
+
+解压后打开「演示」文件夹，可以直接播放每位伙伴从一级工位到四级工位、收工和休息的完整演示。视频无需安装。
 
 | 下载 | 包含角色 |
 | --- | --- |
-| [素材包 A（ZIP，约 78 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Characters-2.0.1-A.zip) | DeepSeek、GPT、Claude、Gemini、Qwen |
-| [素材包 B（ZIP，约 86 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.0.1/StarMates-Characters-2.0.1-B.zip) | Grok、Kimi、GLM、MiniMax、豆包、实习生 |
+| [角色包 A（约 75 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.0/StarMates-Characters-2.1.0-A.zip) · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.1.0/StarMates-Characters-2.1.0-A.zip) | DeepSeek、GPT、Claude、Gemini、Qwen |
+| [角色包 B（约 84 MB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.0/StarMates-Characters-2.1.0-B.zip) · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.1.0/StarMates-Characters-2.1.0-B.zip) | Grok、Kimi、GLM、MiniMax、豆包、实习生 |
 
 1. 先安装并启动一次 StarMates。在 Windows 右下角的系统托盘中右键点击伴工室图标，选择「退出伴工室」。
 2. 右键点击下载的 ZIP，选择「全部解压」。如果下载了两个包，请分别解压。
 3. 按 **Win + R**，输入 `%LOCALAPPDATA%\StarMates` 并回车。如果已有自定义角色，请先将原来的 `characters` 文件夹备份到别处。
-4. 把解压出来的整个 `characters` 文件夹复制到刚打开的目录中。安装两包时，依次复制到同一目录，提示合并文件夹时选择「是」。
+4. 把解压出来的整个 `characters` 文件夹复制到刚打开的目录中。安装两包时，依次复制到同一目录，提示合并文件夹时选择「是」。升级旧版官方角色包时，选择替换同名文件。更新后每个角色目录下都会有 `shift` 文件夹。
 5. 从开始菜单重新打开 StarMates。在「成员图鉴」切换「立绘」和「Q 版」，或回到「我的工位」点击「和她互动」查看动作。
 
 **仍然显示简版形象？** 按 **Win + R**，输入 `%LOCALAPPDATA%\StarMates\characters` 并回车。打开 A 包的 `deepseek` 或 B 包的 `grok` 文件夹，应能看到 `manifest.json`、`portrait.png` 和 `avatar.png`。如果找不到，请检查是否多套了一层解压目录或 `characters`。
@@ -37,7 +41,7 @@
 
 感谢 [ZipZipPipe](https://www.pixiv.net/users/18604994) 创作的 [AI 娘系列](https://www.pixiv.net/artworks/148186519)。DeepSeek 鲸鱼娘的原设作者是 [上善无形（上善）](https://www.bilibili.com/opus/1231977657712771073)，[ZipZipPipe](https://t.bilibili.com/1231980045693616162) 在此基础上创作了 DeepSeek 女仆鲸鱼娘。
 
-角色素材包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。改绘素材作为 [Gitee 发行版](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v2.0.1)的独立附件提供，不含社区原画。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
+角色素材包参考了 [SelinLee / ai-moe-atlas](https://github.com/SelinLee/ai-moe-atlas/blob/b9611ab416f0d38aa0d42937aa22fe176aaa2b20/docs/REFERENCES.zh.md) 收录的作品。改绘素材作为 [Gitee 发行版](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v2.1.0)和 [GitHub 发行版](https://github.com/wnn-xhh/starmates/releases/tag/v2.1.0)的独立附件提供，不含社区原画。各角色的参考图、作者和使用条件见[美术署名与来源](CREDITS.md)。
 
 StarMates 在本机统计 AI 用量。打开桌面软件或浏览器，就能按天、按工具、按模型查看 Token 消耗、缓存命中率和预估费用，支持人民币和美元。采集服务只监听本机，无需填写 API Key。
 
