@@ -28,7 +28,7 @@ internal class Scene {
     public PetConfig settings;
     public Pet[] pets;
     public string crown, demo;
-    public int hiddenCount;
+    public int hiddenCount, packsVersion;
 }
 
 #pragma warning restore 0649

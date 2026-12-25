@@ -106,9 +106,28 @@ internal sealed partial class Characters {
             if(File.Exists(file)&&Plain(root)&&Plain(folder)&&Plain(file)&&new FileInfo(file).Length<65536){
                 pack=new JavaScriptSerializer().Deserialize<Pack>(File.ReadAllText(file));
                 if(pack.schemaVersion!=1||pack.id!=id||(!String.IsNullOrEmpty(pack.minEngineVersion)&&new Version(pack.minEngineVersion)>new Version(2,0,0)))pack=null;
+                if(pack!=null)UseLiveFinish(pack);
             }
         }catch{pack=null;}
         packs[id]=pack;return pack;
+    }
+    // The 2.1.0 ZIP also embeds a whole desk in the close clips. During an idle
+    // break that animation would pop a second, smaller workstation into view.
+    static void UseLiveFinish(Pack pack){
+        if(pack.version!="2.1.0"||pack.clips==null)return;
+        Predicate<string> baked=delegate(string key){
+            var c=GetClip(pack,key);
+            return c!=null&&key.StartsWith("close",StringComparison.Ordinal)&&c.frames!=null&&
+                c.frames.Length>0&&c.frames[0]!=null&&c.frames[0].StartsWith("shift/",StringComparison.Ordinal);
+        };
+        if(pack.ambient!=null)pack.ambient=Array.FindAll(pack.ambient,k=>!baked(k));
+        if(pack.bindings==null)return;
+        foreach(var pair in new List<KeyValuePair<string,string>>(pack.bindings)){
+            if(!baked(pair.Value))continue;
+            string key=pair.Key=="tea"?"emote02":pair.Key=="snack"?"emote02":pair.Key=="stretch"?"emote09":null;
+            if(key!=null&&GetClip(pack,key)!=null)pack.bindings[pair.Key]=key;
+            else pack.bindings.Remove(pair.Key);
+        }
     }
     private Bitmap Load(string id,string rel){
         if(String.IsNullOrEmpty(rel)||!rel.EndsWith(".png",StringComparison.OrdinalIgnoreCase)||rel.Length>200||rel.Contains("..")||rel.Contains(":")||Path.IsPathRooted(rel))return null;

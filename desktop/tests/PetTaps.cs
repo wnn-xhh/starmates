@@ -126,7 +126,17 @@ internal static class PetTaps {
             }
             var images=(Dictionary<string,Bitmap>)Field(art,"shiftArt");
             foreach(var pair in images)Check(pair.Value!=null,"bad artwork "+pair.Key);
-            Check(images.Count==10,"missing artwork: "+images.Count);
+            foreach(var p in pets){
+                Bitmap sheet;
+                Check(images.TryGetValue("keys-"+p.id,out sheet)&&sheet!=null&&sheet.Width==1536&&sheet.Height==1024,
+                    "missing 3x2 finish sheet: "+p.id);
+                for(int cell=0;cell<6;cell++){
+                    int x=(cell%3)*512,y=(cell/3)*512;
+                    Check(sheet.GetPixel(x,y).A<20&&sheet.GetPixel(x+256,y+228).A>100,
+                        "invalid transparent cel "+cell+" for "+p.id);
+                }
+            }
+            for(int i=0;i<4;i++)Check(images.ContainsKey("props-"+i),"missing props "+i);
             Console.WriteLine("Verified live tiers, 11 finishing sequences, rest and artwork");
         }
     }

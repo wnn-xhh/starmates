@@ -21,7 +21,7 @@ const fields=['input','read','write','output','requests'];
 function add(target,r){for(const k of fields)target[k]+=r[k];}
 function rate(r){const input=r.input+r.read+r.write;return input?r.read/input*100:null;}
 const pct=n=>n==null?'—':n.toFixed(1)+'%';
-const route=()=>['models','sources','ledger','pricing','ranking','office','crew','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+const route=()=>['models','sources','ledger','pricing','ranking','office','crew','showcase','settings'].includes(location.hash.slice(1))?location.hash.slice(1):'overview';
 const currentRecords=()=>data?.records||[];
 let toastTimer;
 function toast(msg){
@@ -302,17 +302,19 @@ function render(){
   document.body.dataset.page=page;
   $('.heading').hidden=page==='overview';
   office.shell();
-  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',models:'按本机真实调用汇总，点模型名可查看对应伙伴',ledger:'按官网或自定义单价估算，实际支出可按日登记'})[page]||'';
+  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',showcase:'浏览 11 位伙伴的四级专属设备、生活用品、工作表情与收工动画',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',models:'按本机真实调用汇总，点模型名可查看对应伙伴',ledger:'按官网或自定义单价估算，实际支出可按日登记'})[page]||'';
   $('.date-select').hidden=hideFilters;selectedDay.hidden=hideFilters||$('#range').value!=='custom';
   agentFilter.hidden=hideFilters||!data;
   for(const b of currencyControl.children)b.setAttribute('aria-pressed',String(b.dataset.currency===currency));
-  currencyControl.hidden=['office','crew','settings'].includes(page);
-  if(['office','crew','ranking','settings'].includes(page)){
+  currencyControl.hidden=['office','crew','showcase','settings'].includes(page);
+  if(['office','crew','showcase','ranking','settings'].includes(page)){
     chartResize.disconnect();
     $('#content').innerHTML=office.page(page);
+    office.afterRender?.(page);
     $('#content').setAttribute('aria-busy','false');
     return;
   }
+  office.afterRender?.(page);
   if(!data){
     $('#content').innerHTML='<div class="loading loading-stage"><div class="loading-orb" aria-hidden="true"><span>✦</span></div><div class="loading-text"><strong>正在整理本机用量记录<i class="loading-dots"><i></i><i></i><i></i></i></strong><small>伙伴们正在翻阅今天的小本本，仅在本机读取</small></div><div class="loading-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>'+(page==='overview'?office.working():'');
     return;

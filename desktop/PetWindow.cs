@@ -93,7 +93,7 @@ internal sealed class PetWindow : Form {
     private Scene scene;
     private bool manual,full,pass,dragging,pressed;
     private Point down,origin;
-    private int hovered=-1,cell;
+    private int hovered=-1,cell,packsVersion;
     private string pressedId,pendingId;
     private readonly Dictionary<string,Characters.Tap> taps=new Dictionary<string,Characters.Tap>();
     private readonly PetWalk gait=new PetWalk();
@@ -194,6 +194,11 @@ internal sealed class PetWindow : Form {
     }
     public void Reload(){CancelTaps();art.Reset();if(Visible)Draw();}
     public void UpdateScene(Scene value,bool hidden){
+        if(value.packsVersion>0){
+            bool reloaded=packsVersion>0&&value.packsVersion!=packsVersion;
+            packsVersion=value.packsVersion;
+            if(reloaded)Reload();
+        }
         if(value.pets[0].action=="handoff"&&value.pets[0].serial!=deliverySerial){
             deliveryAt=elapsed.ElapsedMilliseconds;deliverySerial=value.pets[0].serial;
         }

@@ -18,10 +18,18 @@ if(desktop&&!process.env.STARMATES_DATA){
 const settingsFile = path.join(dir,'billing.json');
 const prices=await createPriceSync(path.join(path.dirname(settingsFile),'official-prices.json'));
 const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/style.css','style.css'],['/icons.js','icons.js'],['/charts.js','charts.js'],['/mark.svg','mark.svg']]);
-const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png'};
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'};
 assets.set('/pricing.js','pricing.js');
 assets.set('/paging.js','paging.js');
-for(const name of ['members.js','office.js','reactions.js','office.css','studio.css','sea.png','workstations.png'])assets.set('/'+name,name);
+for(const name of [
+  'members.js','office.js','reactions.js','showcase.js','office.css','studio.css',
+  'sea.png','workstations.png','desk-layout.json','desk-helpers.png','desk-equipment.png',
+  'office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png',
+  'office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png',
+  'office-pose-0.png','office-pose-1.png','office-pose-2.png',
+  ...['gpt','deepseek','gemini','claude','grok','qwen','kimi','glm','minimax','doubao','intern'].map(id=>'office-keys-'+id+'.png'),
+  'office-final-claude.png','office-final-doubao.png','office-final-grok.png'
+])assets.set('/'+name,name);
 let snapshot, pricedWith, scanning, saving = Promise.resolve();
 const started=Date.now();
 let worker;

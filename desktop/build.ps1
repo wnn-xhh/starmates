@@ -55,11 +55,16 @@ try {
         Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
         foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
     } finally { $zip.Dispose() }
-    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs')) {
+    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs','character-packs.mjs')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
-    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','office.css','studio.css','sea.png','paging.js','workstations.png','desk-helpers.png','desk-equipment.png','office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png','office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png','office-pose-0.png','office-pose-1.png','office-pose-2.png','office-final-grok.png','office-final-claude.png','office-final-doubao.png')) {
+    Copy-Item -LiteralPath (Join-Path $root 'public/desk-layout.json') -Destination $public
+    $desks = Get-Content -LiteralPath (Join-Path $root 'public/desk-layout.json') -Raw | ConvertFrom-Json
+    foreach ($role in $desks.PSObject.Properties.Name) {
+        Copy-Item -LiteralPath (Join-Path $root "public/office-keys-$role.png") -Destination $public
+    }
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','showcase.js','office.css','studio.css','sea.png','paging.js','workstations.png','desk-helpers.png','desk-equipment.png','office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png','office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png','office-pose-0.png','office-pose-1.png','office-pose-2.png','office-final-grok.png','office-final-claude.png','office-final-doubao.png')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
     }
     Copy-Item -LiteralPath (Join-Path $root 'CREDITS.md') -Destination $notices

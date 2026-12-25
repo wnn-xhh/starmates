@@ -3,6 +3,7 @@ import {members,profiles,workstations,family,dayKey,leaderboard} from './members
 import {short,escapeText as esc} from './charts.js';
 import {icon} from './icons.js';
 import {reactionPlayer} from './reactions.js';
+import {showcaseData,createShowcaseStage,renderPropThumb,renderFinishThumb,workClipInfo} from './showcase.js';
 const $=s=>document.querySelector(s);
 const ids=Object.keys(members);
 const options=(items,selected)=>Object.entries(items).map(([v,k])=>`<option value="${v}" ${v===selected?'selected':''}>${k}</option>`).join('');
@@ -71,15 +72,22 @@ function duration(ms){
   const sec=Math.floor((ms||0)/1000);
   return sec<60?sec+' 秒':sec<3600?Math.floor(sec/60)+' 分钟':Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
 }
+const PACK_DOWNLOADS=[
+  {label:'角色包 A',size:'约 78 MiB',roles:'DeepSeek、GPT、Claude、Gemini、Qwen',gitee:'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-A.zip',github:'https://github.com/wnn-xhh/starmates/releases/download/v2.1.1/StarMates-Characters-2.1.1-A.zip'},
+  {label:'角色包 B',size:'约 87 MiB',roles:'Grok、Kimi、GLM、MiniMax、豆包、实习生',gitee:'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip',github:'https://github.com/wnn-xhh/starmates/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip'}
+];
 function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
-  let state,config,lastHome,desktop,installed={},stats={},online=false;
+  let state,config,lastHome,desktop,installed={},stats={},online=false,packsVersion=1;
+  let packBusy=false,packMessage='',packError=false;
   let metric='tokens',period='today',start=dayKey(Date.now()),end=start,first='deepseek',second='claude';
   let previewEnd=0,previewTimer;
+  let showcaseId='gpt',showcaseLevel=4,showcaseItem=0,showcaseMode='work',showcaseLine='';
+  const showcaseStage=createShowcaseStage();
   let small=(localStorage.getItem('starmates.art')??localStorage.getItem('deskmates.art'))==='chibi';
   function art(id,q=small){
     const list=installed[id]||[];
     const avatar=q&&list.includes('avatar.png');
-    if(avatar||(!q&&list.includes('portrait.png')))return `<img class="mate" data-role="${id}" alt="" src="/api/pet/portrait?id=${id}${avatar?'&small':''}">`;
+    if(avatar||(!q&&list.includes('portrait.png')))return `<img class="mate" data-role="${id}" alt="" src="/api/pet/portrait?id=${id}${avatar?'&small':''}&v=${packsVersion}">`;
     return localArt(id,q);
   }
   document.addEventListener('error',e=>{
@@ -95,10 +103,94 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
     const id=family(model,config?.mapping);
     return memberButton(id,`<span class="face">${art(id,true)}</span><span><strong>${esc(model)}</strong><small>${esc(source)}</small></span>`,'model-id',model+' · '+source+'，');
   }
+  function packPanel(compact=false){
+    const ready=ids.filter(id=>(installed[id]||[]).length>0);
+    const full=ready.length===ids.length;
+    if(compact&&full)return '';
+    return `<section class="panel pack-panel ${compact?'pack-compact':''}" data-pack-drop>
+      <div class="pack-head">
+        <div>
+          <h2>${icon('magic')}角色素材包 <small class="muted-tag">${full?'已全部安装 11 / 11':`已安装 ${ready.length} / ${ids.length} 位`}</small></h2>
+          <p>下载 ZIP 后<strong>不用解压、也不用退出程序</strong>，直接选文件或拖到这里即可自动安装并立即生效。</p>
+        </div>
+        <div class="pack-actions">
+          <input type="file" accept=".zip,application/zip" multiple hidden data-pack-input>
+          <button type="button" class="primary" data-pack-pick ${packBusy?'disabled':''}>${packBusy?'正在导入…':'选择角色包 ZIP'}</button>
+        </div>
+      </div>
+      <div class="pack-dropzone ${packBusy?'busy':''}" data-pack-pick role="button" tabindex="0" aria-label="点击选择角色包 ZIP 或将 ZIP 拖到这里">
+        <strong>${packBusy?(esc(packMessage)||'正在解压并导入角色素材…'):'把角色包 ZIP 拖到这里，或点击选择文件（可同时选 A 包和 B 包）'}</strong>
+        <small>支持官方 A/B 包及自定义角色包，自动跳过演示视频，不会覆盖你的用量与设置。</small>
+      </div>
+      ${packMessage&&!packBusy?`<p class="pack-status ${packError?'err':'ok'}" role="status">${esc(packMessage)}</p>`:''}
+      <div class="pack-roster">${order.map(id=>{
+        const ok=(installed[id]||[]).length>0;
+        return `<span class="pack-chip ${ok?'on':''}" style="--role:${members[id][1]}"><i></i>${members[id][0]}</span>`;
+      }).join('')}</div>
+      <div class="pack-links">${PACK_DOWNLOADS.map(p=>`<div class="pack-dl">
+        <strong>${p.label} <span>${p.size}</span></strong>
+        <small>${p.roles}</small>
+        <span><a target="_blank" rel="noopener noreferrer" href="${p.gitee}">Gitee 下载 ↗</a><a target="_blank" rel="noopener noreferrer" href="${p.github}">GitHub 备用 ↗</a></span>
+      </div>`).join('')}</div>
+    </section>`;
+  }
+  async function importPackFiles(fileList){
+    const files=[...(fileList||[])].filter(Boolean);
+    if(!files.length||packBusy)return;
+    const zips=files.filter(f=>/\.zip$/i.test(f.name)||f.type==='application/zip'||f.type==='application/x-zip-compressed');
+    if(!zips.length){
+      packError=true;
+      packMessage='请选择 .zip 格式的角色包压缩文件（下载后不用解压）。';
+      render();
+      return;
+    }
+    packBusy=true;packError=false;
+    const importedAll=new Set();
+    let failed='';
+    try{
+      for(let i=0;i<zips.length;i++){
+        const file=zips[i];
+        packMessage=`正在导入 ${file.name}（${i+1}/${zips.length}）…`;
+        render();
+        const res=await fetch('/api/pet/packs/import',{
+          method:'POST',
+          headers:{'Content-Type':'application/zip','X-File-Name':encodeURIComponent(file.name)},
+          body:file
+        });
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok){
+          failed=data.error||`导入 ${file.name} 失败`;
+          break;
+        }
+        for(const id of data.imported||[])importedAll.add(id);
+        if(data.installed)installed=data.installed;
+        if(data.packsVersion)packsVersion=data.packsVersion;
+      }
+      if(failed){
+        packError=true;
+        packMessage=importedAll.size?`已导入 ${importedAll.size} 位，但后续文件失败：${failed}`:failed;
+        toast(failed);
+      }else{
+        const names=[...importedAll].map(id=>members[id]?.[0]||id).join('、');
+        packError=false;
+        packMessage=`导入成功！已更新 ${importedAll.size} 位伙伴（${names}），立绘和桌宠已自动生效。`;
+        toast(`已导入 ${importedAll.size} 位角色素材，立绘和桌宠已自动更新！`);
+      }
+    }catch{
+      packError=true;
+      packMessage='导入过程发生网络或读写错误，请重试。';
+      toast('角色包导入失败，请重试');
+    }finally{
+      packBusy=false;
+      lastDecor='';lastHome='';lastStage='';
+      render();
+    }
+  }
   function crew(){
     const page=paginate('crew',order,[],12);
     const totals=leaderboard(records(),config?.mapping,0,Infinity).list;
     return `<div class="crew-head"><strong>${ids.length-1} 位 AI 伙伴 <span>和 1 位实习生</span></strong>${toggle()}</div>
+      ${packPanel(true)}
       <div class="roster ${small?'chibi':''}">${page.rows.map(id=>{
         const tokens=totals.find(r=>r.id===id)?.tokens||0;
         const usage=tokens?`累计陪伴 ${short(tokens)}`:'暂未出场';
@@ -138,6 +230,14 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
           <span aria-hidden="true" style="background-position:${100*x/1024}% ${100*y/768}%"></span>
           <div><b>${station.name}</b><p>${station.gear}</p></div>
         </div>
+        ${(()=>{
+          const sc=showcaseData[id];
+          return `<div class="profile-extras">
+            <div class="pe-row"><span><b>专属小助手</b>${sc.helper}</span><span><b>四级场景</b>${sc.lv4Scene}</span></div>
+            <div class="pe-items">${sc.items.map((item,idx)=>`<span class="pe-prop"><canvas data-prop-thumb="${id}:${idx}" width="64" height="64" aria-hidden="true"></canvas><small>${item}</small></span>`).join('')}</div>
+            <div class="pe-foot"><span><b>收工动画 · ${sc.finish.title}</b>${sc.finish.desc}</span><button type="button" class="pe-go" data-open-showcase="${id}">${icon('magic')}去工位与演出查看</button></div>
+          </div>`;
+        })()}
         <h3>${icon('layers')}模型介绍 <span>${p.maker}</span></h3>
         <p>${p.model}</p>
         <div class="example"><b>${p.url?'可以这样问':'认领记录'}</b>${p.example}</div>
@@ -151,6 +251,10 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
       originalArt=small;
       dialog.showModal();
     }
+    dialog.querySelectorAll('[data-prop-thumb]').forEach(c=>{
+      const [rid,idx]=c.dataset.propThumb.split(':');
+      renderPropThumb(c,rid,Number(idx));
+    });
     player.play(id);
   }
   function turn(step){
@@ -348,6 +452,113 @@ const homePlayer=reactionPlayer($('#welcome'));
         ${p.active?'<i class="beats"><i></i><i></i><i></i><i></i></i>':''}<time>${p.count?(p.minutes?'今日 '+p.minutes+' 分钟':roles[p.status]):'随时待命'}</time>`,'job')).join('')}
         ${online&&state.hiddenCount?`<a class="more" href="#settings">另有 ${state.hiddenCount} 位未显示，调整人数 ${icon('right')}</a>`:''}</div></section>`;
   }
+  function showcase(){
+    const id=showcaseId, sc=showcaseData[id], [name,color]=members[id], st=workstations[id];
+    const hasPack=(installed[id]||[]).length>0;
+    const activeTier=sc.tiers[showcaseLevel-1];
+    const currentLine=showcaseLine||(showcaseMode==='finish'?sc.finish.line:activeTier.line);
+    const clips=[1,2,3,4].map(lv=>({lv,...workClipInfo(id,lv)}));
+    return `<div class="sc-wrap" style="--role:${color}">
+      <div class="sc-roster" role="tablist" aria-label="选择伙伴">${order.map(rid=>`
+        <button type="button" role="tab" aria-selected="${rid===id}" class="sc-tab ${rid===id?'on':''}" style="--role:${members[rid][1]}" data-sc-role="${rid}">
+          <i></i><span>${members[rid][0]}</span>
+        </button>`).join('')}
+      </div>
+      <div class="sc-main">
+        <section class="panel sc-stage-card">
+          <div class="sc-stage-head">
+            <div>
+              <h2>${name} <span>· ${st.name}</span></h2>
+              <small>${showcaseMode==='finish'?`收工动画：${sc.finish.title}`:`${activeTier.title} · 生活用品：${sc.items[showcaseItem]}`}</small>
+            </div>
+            <button type="button" class="sc-profile-link" data-member="${id}">${icon('book')}角色档案</button>
+          </div>
+          <div class="sc-canvas-box">
+            <q class="sc-bubble" role="status">${esc(currentLine)}</q>
+            <canvas id="sc-stage" width="360" height="432" role="img" aria-label="${name} 的工位与动画预览"></canvas>
+            <div class="sc-badges">
+              <span><b>小助手</b>${sc.helper}</span>
+              <span><b>Lv.4 场景</b>${sc.lv4Scene}</span>
+            </div>
+          </div>
+          <div class="sc-controls">
+            <div class="seg" role="group" aria-label="工位等级">${[1,2,3,4].map(lv=>`
+              <button type="button" data-sc-level="${lv}" aria-pressed="${showcaseMode==='work'&&showcaseLevel===lv}">Lv.${lv}</button>`).join('')}
+            </div>
+            <button type="button" class="sc-finish-btn ${showcaseMode==='finish'?'on':''}" data-sc-finish>${icon('magic')}${showcaseMode==='finish'?'回到工作':'播放收工动画'}</button>
+          </div>
+        </section>
+        <div class="sc-details">
+          <section class="panel sc-block">
+            <div class="sc-block-head"><h3>${icon('layers')}四级工位与专属设备</h3><small>点击切换实时预览</small></div>
+            <div class="sc-tiers">${sc.tiers.map(t=>`
+              <button type="button" class="sc-tier ${showcaseMode==='work'&&showcaseLevel===t.level?'on':''}" data-sc-level="${t.level}">
+                <span class="sc-lv">Lv.${t.level}</span>
+                <strong>${t.title.replace(/^Lv\.\d\s*/,'')}</strong>
+                <p>${t.desc}</p>
+              </button>`).join('')}
+            </div>
+          </section>
+          <section class="panel sc-block">
+            <div class="sc-block-head"><h3>${icon('sunshine')}专属生活用品 <em>3 件</em></h3><small>每轮开工随机摆出一件，点击换上桌</small></div>
+            <div class="sc-props">${sc.items.map((label,idx)=>`
+              <button type="button" class="sc-prop ${showcaseItem===idx?'on':''}" data-sc-item="${idx}">
+                <canvas data-prop-thumb="${id}:${idx}" width="64" height="64" aria-hidden="true"></canvas>
+                <span>${label}</span>
+              </button>`).join('')}
+            </div>
+          </section>
+          <section class="panel sc-block">
+            <div class="sc-block-head"><h3>${icon('heart')}工作表情与动作 <em>Lv.1–4</em></h3><small>${hasPack?'点击在舞台播放对应表情动作':'装入角色包后可播放动态表情'}</small></div>
+            <div class="sc-emotes">${clips.map(c=>`
+              <button type="button" class="sc-emote ${showcaseMode==='work'&&showcaseLevel===c.lv?'on':''}" data-sc-emote="${c.lv}">
+                <span class="sc-lv">Lv.${c.lv}</span>
+                <div><strong>${c.title}</strong><small>「${c.line}」</small></div>
+              </button>`).join('')}
+            </div>
+          </section>
+          <section class="panel sc-block sc-finish-block">
+            <div class="sc-block-head"><h3>${icon('magic')}专属收工动画</h3><small>完成最后一项任务后触发并留桌休息</small></div>
+            <div class="sc-finish-row">
+              <canvas class="sc-finish-thumb" data-finish-thumb="${id}" width="112" height="112" aria-hidden="true"></canvas>
+              <div class="sc-finish-info">
+                <strong>${sc.finish.title}</strong>
+                <p>${sc.finish.desc}</p>
+                <q>「${sc.finish.line}」</q>
+              </div>
+              <button type="button" class="primary" data-sc-finish>${showcaseMode==='finish'?'重播收工':'立即预览'}</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>`;
+  }
+  function afterRender(page){
+    if(page!=='showcase'){
+      showcaseStage.stop();
+      return;
+    }
+    const canvas=$('#sc-stage');
+    if(canvas){
+      const clipNum=showcaseMode==='work'?workClipInfo(showcaseId,showcaseLevel).clipNum:0;
+      showcaseStage.mount(canvas,{
+        id:showcaseId,
+        level:showcaseLevel,
+        item:showcaseItem,
+        mode:showcaseMode,
+        finishStart:performance.now(),
+        clipNum,
+        packsVersion
+      });
+    }
+    document.querySelectorAll('#content [data-prop-thumb]').forEach(c=>{
+      const [rid,idx]=c.dataset.propThumb.split(':');
+      renderPropThumb(c,rid,Number(idx));
+    });
+    document.querySelectorAll('#content [data-finish-thumb]').forEach(c=>{
+      renderFinishThumb(c,c.dataset.finishThumb);
+    });
+  }
   function previewStage(){
     if(state?.demo)return stage();
     return `<div class="reaction preview-pet"><q class="speech" role="status"></q><q class="greeting">${members[first][2]}</q>
@@ -397,7 +608,7 @@ const homePlayer=reactionPlayer($('#welcome'));
       <details class="timing"><summary>调整等待和交接时间</summary>
       ${[['idleToWaitSec','停下多久开始等待',5,120],['waitToIdleSec','等待多久开始休息',5,300],['handoffWindowSec','多久内算交接',0,60],['minStaySec','出场至少停留',0,60],['doneToLeaveSec','收工后停留',0,120]].map(([key,label,min,max])=>`<label>${label}<input type="number" min="${min}" max="${max}" data-pref="${key}" value="${s[key]}">秒</label>`).join('')}</details>
       <p>${desktop?'按 Ctrl + Alt + H 可以隐藏或显示桌宠。打开「点击穿过桌宠」后，鼠标可以直接操作下方的窗口。':'这里可以预演动作。打开 Windows 桌面版，就能让伙伴出现在桌面上。'}</p>
-      </section></div>`;
+      </section></div>${packPanel(false)}`;
   }
   function update(){
     shell();
@@ -422,7 +633,9 @@ const homePlayer=reactionPlayer($('#welcome'));
   async function sync(){
     try{
       const res=await fetch('/api/pet/settings');
-      ({settings:config,stats,desktop,installed}=await res.json());
+      const data=await res.json();
+      ({settings:config,stats,desktop,installed}=data);
+      if(data.packsVersion)packsVersion=data.packsVersion;
       render();
     }catch{$('#status').textContent='读取桌宠设置失败，请刷新重试。';}
   }
@@ -430,8 +643,10 @@ const homePlayer=reactionPlayer($('#welcome'));
   stream.onmessage=e=>{
     const data=JSON.parse(e.data);
     const changed=JSON.stringify(state?.today)!==JSON.stringify(data.today);
+    const packChanged=data.packsVersion&&data.packsVersion!==packsVersion;
     state=data;online=true;desktop=data.desktop;
     if(config)Object.assign(config,data.settings);
+    if(packChanged){packsVersion=data.packsVersion;lastDecor='';lastHome='';lastStage='';sync();}
     update();
     if(changed&&route()==='ranking'&&!document.hidden)reload();
   };
@@ -439,6 +654,12 @@ const homePlayer=reactionPlayer($('#welcome'));
   document.addEventListener('input',e=>{if(e.target.matches('[data-pref][type=range]'))e.target.nextElementSibling.textContent=e.target.value+'%';});
   document.addEventListener('change',async e=>{
     const el=e.target;
+    if(el.matches('[data-pack-input]')){
+      const files=el.files;
+      el.value='';
+      importPackFiles(files);
+      return;
+    }
     if(el.dataset.pref){
       const key=el.dataset.pref;
       const status=$('#editor-status');
@@ -467,7 +688,35 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     render();
   });
+  document.addEventListener('dragover',e=>{
+    const zone=e.target.closest?.('[data-pack-drop]');
+    if(!zone)return;
+    e.preventDefault();
+    zone.classList.add('dragover');
+  });
+  document.addEventListener('dragleave',e=>{
+    const zone=e.target.closest?.('[data-pack-drop]');
+    if(zone&&!zone.contains(e.relatedTarget))zone.classList.remove('dragover');
+  });
+  document.addEventListener('drop',e=>{
+    const zone=e.target.closest?.('[data-pack-drop]');
+    if(!zone)return;
+    e.preventDefault();
+    zone.classList.remove('dragover');
+    importPackFiles(e.dataTransfer?.files);
+  });
+  document.addEventListener('keydown',e=>{
+    if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('.pack-dropzone')){
+      e.preventDefault();
+      e.target.closest('[data-pack-drop]')?.querySelector('[data-pack-input]')?.click();
+    }
+  });
   document.addEventListener('click',async e=>{
+    const pick=e.target.closest('[data-pack-pick]');
+    if(pick&&!packBusy){
+      pick.closest('[data-pack-drop]')?.querySelector('[data-pack-input]')?.click();
+      return;
+    }
     if(e.target.closest('[data-board]')){
       period=e.target.closest('[data-board]').dataset.board==='7'?'recent':'today';
       metric='tokens';
@@ -479,6 +728,52 @@ const homePlayer=reactionPlayer($('#welcome'));
     if(btn.hasAttribute('data-perform'))return stagePlayer.play(first,config?.dialogue!==false,!config?.paused);
     if(btn.hasAttribute('data-swap')){
       featured=order[(order.indexOf(lead())+1)%order.length];shell();return;
+    }
+    if(btn.dataset.openShowcase){
+      showcaseId=btn.dataset.openShowcase;
+      showcaseLevel=4;showcaseMode='work';showcaseLine='';
+      dialog.close();
+      location.hash='showcase';
+      render();
+      return;
+    }
+    if(btn.dataset.scRole){
+      showcaseId=btn.dataset.scRole;
+      showcaseMode='work';showcaseItem=0;showcaseLine='';
+      render();
+      return;
+    }
+    if(btn.dataset.scLevel){
+      showcaseLevel=Number(btn.dataset.scLevel);
+      showcaseMode='work';
+      showcaseLine=showcaseData[showcaseId].tiers[showcaseLevel-1].line;
+      render();
+      return;
+    }
+    if(btn.dataset.scItem!==undefined){
+      showcaseItem=Number(btn.dataset.scItem);
+      showcaseLine=`摆上了「${showcaseData[showcaseId].items[showcaseItem]}」`;
+      render();
+      return;
+    }
+    if(btn.dataset.scEmote){
+      showcaseLevel=Number(btn.dataset.scEmote);
+      showcaseMode='work';
+      const info=workClipInfo(showcaseId,showcaseLevel);
+      showcaseLine=info.line;
+      render();
+      return;
+    }
+    if(btn.hasAttribute('data-sc-finish')){
+      if(showcaseMode==='finish'&&btn.classList.contains('sc-finish-btn')){
+        showcaseMode='work';
+        showcaseLine=showcaseData[showcaseId].tiers[showcaseLevel-1].line;
+      }else{
+        showcaseMode='finish';
+        showcaseLine=showcaseData[showcaseId].finish.line;
+      }
+      render();
+      return;
     }
     if(btn.dataset.member){opener=btn;showProfile(btn.dataset.member);}
     if(btn.dataset.art){
@@ -537,8 +832,8 @@ const homePlayer=reactionPlayer($('#welcome'));
   sync();
   return {
     sync,modelButton,
-    shell,working,highlights,diary,
-    page:name=>['office','settings'].includes(name)?settings():name==='crew'?crew():ranking()
+    shell,working,highlights,diary,afterRender,
+    page:name=>['office','settings'].includes(name)?settings():name==='crew'?crew():name==='showcase'?showcase():ranking()
   };
 }
 export {mountOffice};

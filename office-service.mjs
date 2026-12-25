@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
+import {createWriteStream} from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import {Office,preview,preferences} from './state-engine.mjs';
 import {dayKey,leaderboard,members,workstations} from './public/members.js';
 import {reactions} from './public/reactions.js';
 import {watchActivity,watchAntigravity} from './watcher.mjs';
+import {importCharacterPackZip,inspectInstalledPacks,PackImportError} from './character-packs.mjs';
 
 async function load(file,fallback){
   try{return JSON.parse(await fs.readFile(file,'utf8'));}catch{return fallback;}
@@ -52,10 +55,11 @@ export async function officeService(dir,rescan,desktop){
   const office=new Office(config,await load(statsFile,{}));
   const streams=new Set();
   let desktopVisible=true;
+  let packsVersion=1;
   // Keep the native player's emote01…09 lines in the same order as the gallery.
   const tapLines=Object.fromEntries(Object.entries(reactions).map(([id,items])=>[id,items.map(([,line])=>line)]));
   let board={list:[],crown:''},day='',last='',demo,records=[],lastCrown=0,activeSince=0,lastScan=0;
-  let configQueue=Promise.resolve(),statsQueue=Promise.resolve(),timer;
+  let configQueue=Promise.resolve(),statsQueue=Promise.resolve(),packQueue=Promise.resolve(),timer;
   function rank(now,live=false){
     const start=new Date(now);start.setHours(0,0,0,0);
     const today=dayKey(now),previous=day===today?board.crown:'';
@@ -74,7 +78,7 @@ export async function officeService(dir,rescan,desktop){
     if(!streams.size)return;
     const {mapping,...settings}=office.settings;
     const view=demo||current;
-    const json=JSON.stringify({...view,desktop,desktopVisible,settings,scanned:lastScan,
+    const json=JSON.stringify({...view,desktop,desktopVisible,packsVersion,settings,scanned:lastScan,
       crown:settings.crowns?(demo?demo.crown:board.crown):'',
       pets:view.pets.map(p=>({...p,line:settings.dialogue&&settings.mode!=='quiet'?p.line:'',name:members[p.id][0],color:members[p.id][1],
         tapLines:desktop?tapLines[p.id]:undefined,
@@ -124,7 +128,7 @@ export async function officeService(dir,rescan,desktop){
       stop();stopAntigravity();
       clearInterval(tick);clearInterval(periodic);clearInterval(heartbeat);clearTimeout(timer);
       for(const client of streams)client.end();
-      office.tick(Date.now());await Promise.all([configQueue,persist()]);
+      office.tick(Date.now());await Promise.all([configQueue,packQueue,persist()]);
     },
     async route(req,res,url,send){
       const json=obj=>send(200,'application/json',JSON.stringify(obj));
@@ -133,11 +137,42 @@ export async function officeService(dir,rescan,desktop){
         streams.add(res);res.on('close',()=>streams.delete(res));publish(true);return;
       }
       if(req.method==='GET'&&url.pathname==='/api/pet/settings'){
-        const installed={};
-        for(const id of await fs.readdir(packs).catch(()=>[])){
-          if(Object.hasOwn(members,id))installed[id]=(await fs.readdir(path.join(packs,id)).catch(()=>[])).filter(f=>['avatar.png','portrait.png'].includes(f));
+        const installed=await inspectInstalledPacks(packs);
+        return json({settings:office.settings,stats:office.stats,desktop,installed,packsVersion});
+      }
+      if(req.method==='POST'&&url.pathname==='/api/pet/packs/import'){
+        const ct=(req.headers['content-type']||'').split(';')[0].trim().toLowerCase();
+        if(req.headers.origin!==url.origin||!['application/zip','application/x-zip-compressed','application/octet-stream'].includes(ct))
+          return send(403,'text/plain','仅支持本机页面上传 ZIP 角色包');
+        const maxUpload=300*1024*1024;
+        await fs.mkdir(path.dirname(packs),{recursive:true});
+        const tmpZip=path.join(path.dirname(packs),`.pack-upload-${process.pid}-${crypto.randomBytes(4).toString('hex')}.zip`);
+        try{
+          await new Promise((resolve,reject)=>{
+            let received=0,tooBig=false;
+            const out=createWriteStream(tmpZip);
+            out.on('error',reject);
+            out.on('finish',()=>tooBig?reject(new PackImportError('压缩包体积超过 300 MB 上限。',413)):resolve());
+            req.on('data',chunk=>{
+              received+=chunk.length;
+              if(received>maxUpload){tooBig=true;req.destroy();out.end();return;}
+              if(!out.write(chunk)){req.pause();out.once('drain',()=>req.resume());}
+            });
+            req.on('end',()=>out.end());
+            req.on('error',err=>{out.destroy();reject(err);});
+          });
+          const task=packQueue.then(()=>importCharacterPackZip(tmpZip,packs));
+          packQueue=task.catch(()=>{});
+          const result=await task;
+          packsVersion++;
+          publish(true);
+          return json({ok:true,...result,packsVersion});
+        }catch(e){
+          if(e instanceof PackImportError)return send(e.status,'application/json',JSON.stringify({error:e.message}));
+          return send(500,'application/json',JSON.stringify({error:'导入失败，请检查压缩包是否完整或磁盘空间是否充足。'}));
+        }finally{
+          await fs.rm(tmpZip,{force:true}).catch(()=>{});
         }
-        return json({settings:office.settings,stats:office.stats,desktop,installed});
       }
       if(req.method==='GET'&&url.pathname==='/api/pet/motion'){
         const asset=await motionAsset(packs,url.searchParams);
@@ -147,7 +182,10 @@ export async function officeService(dir,rescan,desktop){
       if(req.method==='GET'&&url.pathname==='/api/pet/portrait'){
         const id=url.searchParams.get('id');
         if(Object.hasOwn(members,id)){
-          const file=path.join(packs,id,url.searchParams.has('small')?'avatar.png':'portrait.png');
+          const pose=url.searchParams.get('pose');
+          if(pose!==null && !/^(?:0[1-4]|1[56])$/.test(pose))return send(404,'text/plain','没有这个姿势');
+          const file=pose?path.join(packs,id,'chibi',pose+'.png'):
+            path.join(packs,id,url.searchParams.has('small')?'avatar.png':'portrait.png');
           try{
             if((await fs.stat(file)).size<=8388608 && (await fs.realpath(file)).startsWith(await fs.realpath(packs)+path.sep))
               return send(200,'image/png',await fs.readFile(file));

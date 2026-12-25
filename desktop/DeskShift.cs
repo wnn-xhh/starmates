@@ -29,7 +29,7 @@ internal sealed partial class Characters {
         string file=Path.Combine(Path.GetDirectoryName(deskFile),"office-"+key+".png");
         try{
             using(var source=new Bitmap(file)){
-                if(source.Width<=1500&&source.Height<=1500)
+                if(source.Width<=1536&&source.Height<=1500)
                     image=source.Clone(new Rectangle(0,0,source.Width,source.Height),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             }
         }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}
@@ -38,16 +38,10 @@ internal sealed partial class Characters {
     }
     void ClearShift(){
         foreach(var image in shiftArt.Values)if(image!=null)image.Dispose();
-        shiftArt.Clear();
+        shiftArt.Clear();layouts=null;if(fadeLayer!=null){fadeLayer.Dispose();fadeLayer=null;}
     }
     static readonly int[,] WorkClips={{1,8,2,7},{1,8,3,4},{1,2,3,4},{1,4,8,2},{7,3,8,1},{1,3,4,5},{9,1,2,6},{8,1,2,3},{1,2,3,4},{1,3,2,6},{2,7,3,5}};
-    static readonly int[] Before={7,8,7,8,2,5,3,4,2,6,3};
-    static readonly int[] After={3,2,9,2,9,2,4,9,6,1,9};
     static Rectangle R(int x,int y,int xx,int yy){return Rectangle.FromLTRB(x,y,xx,yy);}
-    static readonly Rectangle[] finalPose={
-        R(14,14,634,620),R(641,20,1248,620),R(15,626,629,1244),R(640,652,1246,1245),
-        R(6,10,646,604),R(647,14,1254,604),R(2,651,621,1242),R(623,639,1251,1241),
-        R(38,16,593,592),R(641,49,1230,585),R(30,639,609,1220),R(648,650,1222,1240)};
     static float Ease(float t,float a,float b){float v=Math.Max(0,Math.Min(1,(t-a)/(b-a)));return v*v*(3-2*v);}
     static float Wave(float v){return (float)Math.Sin(v*Math.PI*2);}
     static float Bell(float t,float a,float b){return Wave(.5f*Ease(t,a,b));}
@@ -72,239 +66,273 @@ internal sealed partial class Characters {
               g.DrawBezier(p,x,h,x-5+dx,h-4,x+5+dx,h-8,x,h-12);
         }
     }
-    // Hinges are in the original illustration's pixel space. Hands and held objects
-    // travel as a unit. Use the underlying pose as the occluded part of the joint.
-    static void Hinge(Graphics g,Bitmap img,int x,int y,float angle,params int[] shape){
+    // All distances below are measured in the 512 x 256 desk artwork, before DPI scaling.
+    // The same table is used by the character gallery.
+#pragma warning disable 0649
+    private sealed class Layout {
+        public int[] bay; // start, end, back edge, front lip, clear texture strip
+        public int[][] items;
+        public int pickup; // accessory index, or -1 for a permanent desk fixture or no accessory
+        public int size;
+        // Local outlines of fingers and items that cross in front of a screen.
+        public Dictionary<string,int[]> front;
+        public int[][] track; // elapsed ms, cel (row-major 3x2), offset X, offset Y, angle
+    }
+#pragma warning restore 0649
+    Dictionary<string,Layout> layouts;
+    Layout GetLayout(string id){
+        if(layouts==null){
+            try{
+                var file=Path.Combine(Path.GetDirectoryName(deskFile),"desk-layout.json");
+                layouts=new System.Web.Script.Serialization.JavaScriptSerializer()
+                    .Deserialize<Dictionary<string,Layout>>(File.ReadAllText(file));
+            }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}
+            if(layouts==null)layouts=new Dictionary<string,Layout>();
+        }
+        Layout l;
+        return layouts.TryGetValue(id,out l)&&l!=null&&l.bay!=null&&l.bay.Length==5&&
+            l.size>0&&l.track!=null&&l.track.Length>1&&Array.TrueForAll(l.track,
+                row=>row!=null&&row.Length==5&&row[1]>=0&&row[1]<6)&&l.items!=null&&l.items.Length==3&&
+            Array.TrueForAll(l.items,row=>row!=null&&row.Length==4)?l:null;
+    }
+
+    static void Layer(Graphics g,Bitmap image,Rectangle src,RectangleF dest,float opacity){
+        if(opacity<=0||image==null)return;
+        if(opacity>=1){g.DrawImage(image,dest,src,GraphicsUnit.Pixel);return;}
+        using(var attr=new System.Drawing.Imaging.ImageAttributes()){
+            var tint=new System.Drawing.Imaging.ColorMatrix();tint.Matrix33=opacity;attr.SetColorMatrix(tint);
+            g.DrawImage(image,new[]{new PointF(dest.Left,dest.Top),new PointF(dest.Right,dest.Top),
+                new PointF(dest.Left,dest.Bottom)},src,GraphicsUnit.Pixel,attr);
+        }
+    }
+    // Keep each drawing intact. The continuous part is the body's weight shift around the desk.
+    struct FinishFrame {
+        public Bitmap sheet;
+        public int cel;
+        public float x,y,angle,size;
+    }
+    FinishFrame GetFinish(Layout layout,int i,float t){
+        var frame=new FinishFrame();
+        if(t<0)return frame;
+        var sheet=Asset("keys-"+Roles[i]);
+        if(sheet==null||sheet.Width!=1536||sheet.Height!=1024)return frame;
+        var track=layout.track;
+        int k=0;
+        float ms=t*1000;
+        while(k+1<track.Length&&ms>=track[k+1][0])k++;
+        var a=track[k];var b=track[Math.Min(k+1,track.Length-1)];
+        float f=b[0]>a[0]?Ease(ms,a[0],b[0]):0;
+        frame.sheet=sheet;frame.cel=a[1];frame.size=layout.size;
+        frame.x=100+a[2]+(b[2]-a[2])*f;
+        frame.y=184+a[3]+(b[3]-a[3])*f-.95f*Wave(t*.55f);
+        frame.angle=a[4]+(b[4]-a[4])*f;
+        return frame;
+    }
+    static void DrawFinish(Graphics g,FinishFrame frame,int[] outline=null){
         var state=g.Save();
-        g.TranslateTransform(x,y);g.RotateTransform(angle);g.TranslateTransform(-x,-y);
-        var pts=new Point[shape.Length/2];
-        for(int i=0;i<pts.Length;i++)pts[i]=new Point(shape[i*2],shape[i*2+1]);
-        using(var path=new GraphicsPath()){
-            path.AddPolygon(pts);g.SetClip(path,CombineMode.Intersect);
-            var box=Rectangle.Ceiling(path.GetBounds());g.DrawImage(img,box,box,GraphicsUnit.Pixel);
+        g.TranslateTransform(frame.x,frame.y);
+        g.RotateTransform(frame.angle);
+        float size=frame.size;
+        g.TranslateTransform(-size/2,-.90f*size);
+        if(outline!=null){
+            using(var path=new GraphicsPath()){
+                var points=new PointF[outline.Length/2];
+                for(int k=0;k<points.Length;k++)points[k]=new PointF(outline[k*2]*size/512,outline[2*k+1]*size/512);
+                path.AddPolygon(points);
+                g.SetClip(path,CombineMode.Intersect);
+            }
         }
+        g.DrawImage(frame.sheet,new RectangleF(0,0,size,size),
+            new Rectangle(frame.cel%3*512,frame.cel/3*512,512,512),GraphicsUnit.Pixel);
         g.Restore(state);
     }
-    void Victory(Graphics g,int index,float t){
-        bool separate=index==3||index==4||index==9;
-        var b=Asset(separate?"final-"+Roles[index]:"pose-"+index/4);
-        if(b==null)return;
-        var src=separate?new Rectangle(0,0,b.Width,b.Height):finalPose[index];
-        var state=g.Save();float h=index==11?96:index==4?119:index==7?114:111;
-        float s=h/src.Height;
-        float u=Math.Max(0,t-1);
-        float lift=Bell(u,0,.48f)*3;
-        float dy=index==11?1.1f*Wave(t*.47f):-lift-1.2f*Wave(u*.8f);
-        float y=index==11?189:195;
-        h+=index==11?0:10;
-        if(index==4)dy-=Bell(u,0,1.65f)*4;
-        float lean=index==9?3.2f*Wave(u*.85f):index==2?8*Wave(u*.66f):index==3?2.6f*Wave(u*.72f):index==4?-4*Bell(u,0,1.5f):0;
-        g.TranslateTransform(100,y+dy);g.RotateTransform(lean);
-        g.ScaleTransform(s,s);g.TranslateTransform(-src.Left-.5f*src.Width,-src.Bottom);
-        g.DrawImage(b,src,src,GraphicsUnit.Pixel);
-        switch(index){
-            case 0:
-                Hinge(g,b,282,487,6*Wave(u*1.6f),231,434,338,412,391,354,443,357,472,435,422,514,363,517,314,548);
-                break;
-            case 1:
-                Hinge(g,b,839,500,-10*Bell(u,.18f,1.42f),793,396,859,392,913,381,962,395,950,429,891,423,862,469,836,497,795,487);
-                break;
-            case 5:
-                Hinge(g,b,822,438,5*Wave(u*1.6f),684,344,735,305,815,268,895,293,959,398,861,439,838,479,804,461,800,416);
-                break;
-            case 7:
-                Hinge(g,b,815,1037,4*Wave(u*1.8f),715,909,760,846,800,854,830,954,869,1005,830,1055,777,1034);
-                break;
-        }
-        g.Restore(state);
-        float tw=Bell(u,.25f,.85f)+Bell(u,1.02f,1.55f);
-        switch(index){
-            case 0: Shine(g,137,124,8*tw,Color.Gold);Shine(g,148,139,5*tw,Color.Goldenrod);break;
-            case 1: Steam(g,131,142,t,Color.LightBlue);break;
-            case 3: Steam(g,80,132,t,Color.Wheat);Steam(g,124,132,t+.4f,Color.Wheat);break;
-            case 6: Shine(g,69,140,5*tw,Color.Gold);break;
-            case 7: Shine(g,75,114,6*tw,Color.Gold);break;
-            case 8: Shine(g,51,108,9*Bell(u,.05f,.37f),Color.Orange);break;
-            case 9: Shine(g,151,102,6*tw,Color.DeepPink);break;
-            case 10: Shine(g,140,123,5*tw,Color.Gold);break;
-        }
-    }
-    void Acting(Graphics g,Pet p,int i,int clip,float elapsed,string fallback,long ms,float raise){
+    void Acting(Graphics g,Pet p,int clip,float elapsed,string fallback,long ms,float raise,float alpha=1){
         var pack=Get(p.id);Bitmap frame=null;
         if(clip>0){
             var c=GetClip(pack,"emote0"+clip);
             if(c!=null&&c.Length()>0)frame=Load(p.id,c.At((long)(1000*elapsed),c.Length()));
         }
         string[] seq;
-        if(frame==null&&pack.animations!=null&&pack.animations.TryGetValue(fallback,out seq)&&seq!=null&&seq.Length>0){
+        if(fallback=="blink"&&pack.animations!=null&&pack.animations.TryGetValue("idle",out seq)&&seq!=null&&seq.Length>0)
+            frame=Load(p.id,seq[seq.Length-1]);
+        if(frame==null&&pack.animations!=null&&pack.animations.TryGetValue(fallback,out seq)&&seq!=null&&seq.Length>0)
             frame=Load(p.id,seq[(ms/115)%seq.Length]);
-        }
         if(frame==null){Intern(g,p,"",ms);return;}
-        g.DrawImage(frame,20,61-raise,160,160);
+        Layer(g,frame,new Rectangle(0,0,frame.Width,frame.Height),new RectangleF(20,61-raise,160,160),alpha);
     }
-    // Fold only the equipment. Keep the front of each desk anchored.
-    void Desk(Graphics g,Pet p,int i,float t,long ms,float away,bool active){
-        PointF anchor=Anchor(Get(p.id),"desk",100,195);
+    // Restore the grain of the tabletop from a clear strip next to the equipment.
+    // Keep the bevel and drawer fronts intact. No prop is placed on top of a baked-in one.
+    void Surface(Graphics g,Pet p,int a,int b,int lip,int sample){
         int x=p.desk[0],y=p.desk[1];
+        int top=lip-26;
+        g.DrawImage(stations,new Rectangle(a,top,b-a,26),x+sample,y+top,2,26,GraphicsUnit.Pixel);
+    }
+    // A shallow, bevelled edge replaces the upright panel at a grazing angle.
+    void ClosedLid(Graphics g,int i,int left,int right,int hinge,float opacity){
+        int x=left+9,w=right-left-18,y=hinge-17;
+        Color top=i==0?Color.FromArgb(251,244,255):i==1?Color.FromArgb(123,232,255):Color.FromArgb(255,165,140);
+        Color rim=i==0?Color.FromArgb(139,107,171):i==1?Color.FromArgb(24,118,165):Color.FromArgb(163,50,64);
+        int a=(int)(255*opacity);
+        Dot(g,Color.FromArgb(a/3,48,30,60),x-6,hinge-5,w+12,10);
+        using(var path=Round(x,y,w,18,7))
+        using(var fill=new LinearGradientBrush(new Rectangle(x,y,w,18),Color.FromArgb(a,top),Color.FromArgb(a,rim),90f))
+        using(var edge=new Pen(Color.FromArgb(a,46,28,57),2.8f))
+        using(var glint=new Pen(Color.FromArgb(a,Color.White),1.8f)){
+            g.FillPath(fill,path);g.DrawPath(edge,path);
+            g.DrawLine(glint,x+9,y+5,x+w-9,y+5);
+            g.DrawLine(edge,x+4,y+12,x+w-4,y+12);
+        }
+        Dot(g,Color.FromArgb(a,255,227,131),x+w-21,y+13,7,3);
+    }
+    void Life(Graphics g,int i,int item,Layout layout,bool lifting,float clock){
+        int code=i*4+item;
+        var placement=layout.items[item];var src=rects[code];
+        float x=placement[0],bottom=placement[1],size=placement[2],angle=placement[3];
+        if(code==18){Prop(g,code,x,bottom,size,angle);return;}
+        if(lifting&&item==layout.pickup)return;
+        bool flat=code==20||code==29||code==30||code==42;
+        float w=size*src.Width/Math.Max(src.Width,src.Height);
+        float h=size*src.Height/Math.Max(src.Width,src.Height)*(flat?.55f:1);
+        float foot=w*(flat?.94f:.68f);
+        // An actual contact shadow and a softer cast shadow, with the front lip above the base.
+        Dot(g,Color.FromArgb(42,47,32,53),x-w*.5f+4,bottom-6,w,10);
+        Dot(g,Color.FromArgb(97,47,32,53),x-foot*.5f,bottom-5,foot,6);
+        if(code==1||code==6||code==16||code==21||code==26||code==37){
+            float rx=foot+9;
+            Dot(g,Color.FromArgb(175,63,39,61),x-rx*.5f,bottom-5,rx,9);
+            Dot(g,Color.FromArgb(215,252,217,152),x-rx*.5f,bottom-6,rx,7);
+        }
+        var state=g.Save();
+        g.SetClip(new Rectangle(0,0,512,layout.bay[3]),CombineMode.Intersect);
+        Stamp(g,Asset("props-"+code/12),src,x,bottom-h*.5f,w,h,angle);
+        g.Restore(state);
+        if(code==1||code==21||code==26){
+            var steam=g.Save();g.TranslateTransform(x,bottom-h+8);g.ScaleTransform(2,2);
+            Steam(g,0,0,clock,Color.SlateGray);g.Restore(steam);
+        }
+    }
+    void Desk(Graphics g,Pet p,int i,Layout layout,float t,long ms,float away,bool active,bool lifting){
+        var anchor=Anchor(Get(p.id),"desk",100,195);
         float width=i==4||i==10?154:168;
         float bottom=Math.Max(216,Math.Min(227,anchor.Y+32));
         var save=g.Save();
         g.TranslateTransform(100-width/2,bottom-width/2+away*88);
         g.ScaleTransform(width/512,width/512);
-        int cut=new[]{114,117,127,117,125,126,112,118,127,120,113}[i];
-        Action<int,int,int,int,float> slab=(a,b,c,d,k)=>{
-            if(k>.001f)g.DrawImage(stations,new RectangleF(a,d-(d-b)*k,c-a,(d-b)*k),R(x+a,y+b,x+c,y+d),GraphicsUnit.Pixel);
-        };
-        float collapse=1-Ease(t,.15f,.92f);
-        if(t>=0){
-            var color=ColorTranslator.FromHtml(new[]{"#f8eaf7","#5cd4fa","#645193","#cd8b56","#676378","#bc7160","#ffe599","#adabd4","#fb978a","#ffcaec","#ffe2aa"}[i]);
-            using(var brush=new SolidBrush(color))g.FillRectangle(brush,54,cut,402,22);
+        int x=p.desk[0],y=p.desk[1],item=Math.Max(0,Math.Min(2,p.item));
+        var slot=layout.bay;
+        // Separate moving objects from the stationary table before painting either one.
+        var mask=g.Save();
+        bool replace=i!=4||item!=2;
+        if(replace)g.ExcludeClip(new Rectangle(slot[0],0,slot[1]-slot[0],slot[3]));
+        if(i==2)g.ExcludeClip(new Rectangle(337,0,120,146));
+        bool lid=i==0||i==1||i==8;
+        if(i==5)g.ExcludeClip(new Rectangle(0,0,10,113)); // sliver from the adjacent tile
+        int left=i==0?172:i==1?165:187;
+        int right=i==0?368:i==1?349:356;
+        int hinge=i==0?134:i==1?132:131;
+        float fold=lid?Ease(t,.22f,.96f):0;
+        if(fold>0)g.ExcludeClip(new Rectangle(left,0,right-left,hinge));
+        if(i==0&&lifting)g.ExcludeClip(new Rectangle(54,0,110,129));
+        if(i==3&&lifting)g.ExcludeClip(new Rectangle(340,82,57,38));
+        if(i==5&&lifting)g.ExcludeClip(new Rectangle(9,0,168,121));
+        g.DrawImage(stations,new Rectangle(0,0,512,256),x,y,512,256,GraphicsUnit.Pixel);
+        g.Restore(mask);
+        if(replace&&i!=2){
+            // Only copy the horizontal plane. Never stretch monitor or headset pixels into the back edge.
+            int start=slot[2]-1, h=slot[3]-start;
+            g.DrawImage(stations,new Rectangle(slot[0],start,slot[1]-slot[0],h),x+slot[4],y+start,2,h,GraphicsUnit.Pixel);
         }
-        slab(0,cut,512,256,1);
         if(i==2){
-            slab(0,0,86,cut,1-Ease(t,.03f,.42f));slab(86,0,202,cut,1-Ease(t,.03f,.42f));
-            slab(202,0,338,cut,1-Ease(t,.25f,.64f));slab(338,0,452,cut,1-Ease(t,.47f,.86f));
-            slab(452,0,512,cut,1-Ease(t,.47f,.86f));
-        }else{
-            int a=new[]{173,166,0,166,112,168,158,158,182,145,166}[i];
-            int b=new[]{369,344,0,334,386,352,368,345,355,362,340}[i];
-            float left=i==0||i==5||i==9?1-Ease(t,.34f,.87f):1;
-            float right=i==3||i==5||i==8||i==9?1-Ease(t,.42f,.98f):1;
-            slab(0,0,a,cut,left);slab(a,0,b,cut,collapse);slab(b,0,512,cut,right);
+            // Bring the third display inboard, leaving a clear ledge beside its stand.
+            g.DrawImage(stations,new Rectangle(337,132,151,20),x+311,y+132,11,20,GraphicsUnit.Pixel);
+            var panel=g.Save();
+            g.ExcludeClip(new Rectangle(392,101,27,48)); // keep the old controller off the screen stand
+            g.DrawImage(stations,new Rectangle(337,0,80,146),x+337,y,120,146,GraphicsUnit.Pixel);
+            g.Restore(panel);
+            using(var edge=new Pen(Color.FromArgb(255,163,223),2))
+                g.DrawLine(edge,410,147,477,147);
         }
-        if(active)DeviceLights(g,p.id,ms/2100.0);
-        if(i==7&&t>=2.5f)for(int j=0;j<3;j++){
-            float phase=t-2.5f-j*.3f;
-            float hit=Bell(phase,0,.44f);
-            if(hit>0)Shine(g,146+110*j,166,17*hit,Color.MediumPurple);
+        if(fold>0){
+            Surface(g,p,left,right,hinge,slot[4]);
+            float h=hinge*(float)Math.Cos(fold*Math.PI*.5);
+            float closed=Ease(fold,.69f,.91f);
+            if(closed<1)Layer(g,stations,R(x+left,y,x+right,y+hinge),new RectangleF(left,hinge-h,right-left,h),1-closed);
+            if(closed>0)ClosedLid(g,i,left,right,hinge,closed);
         }
-        if(i==6&&t>0){
-            using(var brush=new SolidBrush(Color.FromArgb((int)(90*Ease(t,0,1)),47,41,108)))
-                g.FillEllipse(brush,389,32,56,57);
-        }
-        g.Restore(save);
-    }
-    void Life(Graphics g,int i,int item,float t,long ms,float off,int level){
-        int code=i*4+item;
-        float size=32,x=i==4||i==10?158:161,baseY=186;
-        if(i==5||i==1)x=163;
-        if(i==4)x=171;
-        if(level==4&&t<0&&i!=7&&i!=8){
-            x=(i==1||i==5)?143:139;
-            size=27; baseY=189;
-        }
-        // The prop goes into the hand or is put away before that same object is used.
-        if(t>=0){
-            if(code==4||code==10||code==25||code==41||code==42)size*=1-Ease(t,.03f,.6f);
-            if(level==4){
-                float k=Ease(t,0,.6f);x=(i==1||i==5?143:139)*(1-k)+x*k;
-                baseY+=3*(1-k);size*=.84f+.16f*k;
+        if(lifting&&(i==0||i==3||i==5)){
+            // The new cels contain fingers and the held object. Keep its stand on the table.
+            if(i==0)Surface(g,p,54,164,129,slot[4]);
+            if(i==3){
+                Dot(g,Color.FromArgb(76,39,29),334,112,62,13);
+                Dot(g,Color.FromArgb(255,240,215),336,113,58,10);
+                Dot(g,Color.FromArgb(222,165,95),349,115,32,5);
             }
         }
-        if(code==18){size=18;x=157;baseY=181;}
-        if(size<1)return;
-        var b=rects[code];float height=size*b.Height/Math.Max(b.Width,b.Height);
-        float y=baseY-height/2+88*off;
-        using(var brush=new SolidBrush(Color.FromArgb(63,56,38,61)))g.FillEllipse(brush,x-size*.45f,baseY-2+88*off,size*.9f,4);
-        Prop(g,code,x,y,size);
-        if((code==1||code==21||code==26)&&t<0)Steam(g,x,y-height*.35f,ms/1000f,Color.LightSlateGray);
+        if(active)DeviceLights(g,p.id,ms/2100.0);
+        if(i==7&&t>2)for(int j=0;j<3;j++)Shine(g,146+110*j,166,14*Bell(t,2.1f+j*.28f,2.5f+j*.28f),Color.MediumPurple);
+        Life(g,i,item,layout,lifting,ms/1000f);
+        g.Restore(save);
     }
-    void PackUp(Graphics g,int i,float t){
-        if(t<0)return;
-        float a=Ease(t,.1f,.8f),b=Ease(t,2.6f,3.4f);
-        switch(i){
-            case 0:
-                if(t>2.62f){
-                    float f=Ease(t,2.62f,3.32f);
-                    Prop(g,3,126-75*f,139+28*f-15*Bell(f,0,1),34*f,-10*(1-f));Shine(g,57,146,8*Bell(t,3.25f,3.9f),Color.Gold);
-                }
-                break;
-            case 1:
-                if(t<1){Prop(g,4,100,164,38*a);Prop(g,7,100+21*a,164-22*a,38*Bell(t,0,1),25*a);}
-                if(t>2.6f)Prop(g,4,103,167,40*b);
-                break;
-            case 2:if(t>2.66f)Prop(g,10,101+27*Ease(t,3.85f,4.38f),168,36*b,6*Wave(t*.6f));break;
-            case 3:
-                Prop(g,45,103-26*a,164+8*a,30*a,-13*(1-a));
-                if(t>2.6f)Prop(g,15,111-58*b,152+15*b,32*b,12*(1-b));
-                break;
-            case 4:
-                Shine(g,50,160,6*Bell(t,.44f,1.1f),Color.Orange);break;
-            case 5:
-                Prop(g,46,88-16*a,135+36*a,33*a,48*a);
-                if(t>2.65f&&t<4.4f)Prop(g,23,108,155,44*b*(1-Ease(t,4,4.4f)),8*Wave(t*1.3f));break;
-            case 6:
-                if(t<1){Prop(g,27,92,163,37*a);Prop(g,25,92,116+47*a,19*Bell(t,0,1),15*(1-a));}break;
-            case 7:
-                for(int j=0;j<3;j++){
-                    float f=Ease(t,.04f+j*.16f,.65f+j*.16f);if(f>0&&f<1)Prop(g,31,110+32*f,141+33*f,30*Bell(f,0,1),f*17);
-                }break;
-            case 8:
-                if(t>2.65f&&t<4.4f)Prop(g,47,100,160,43*b*(1-Ease(t,4,4.4f)));break;
-            case 9:
-                if(t>2.6f)Prop(g,39,63-16*b,113+55*b,36*b,25*(1-b));break;
-            case 10:
-                if(t<1){
-                    Prop(g,43,119,148,47);
-                    for(int j=0;j<3;j++){
-                        float k=Ease(t,.08f+j*.24f,.29f+j*.24f);
-                        float x=107,y=142+j*8.3f;
-                        if(k>0)using(var pen=new Pen(Color.ForestGreen,1.7f)){
-                            g.DrawLine(pen,x-2,y,x,y+2);g.DrawLine(pen,x,y+2,x+5*k,y+2-7*k);
-                        }
-                    }
-                }break;
+    // The scenery and side screens dim on separate beats; their silhouettes stay rigid.
+    Bitmap fadeLayer;
+    void Scenery(Graphics g,Pet p,float fade,bool background){
+        if(fade>=1)return;
+        if(fade<=0){
+            if(background)companions.Behind(g,p.id);else companions.Devices(g,p.id,p.level);
+            return;
         }
+        if(fadeLayer==null)fadeLayer=new Bitmap(400,460,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using(var buffer=Graphics.FromImage(fadeLayer)){
+            buffer.Clear(Color.Transparent);
+            buffer.SmoothingMode=SmoothingMode.AntiAlias;
+            buffer.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            buffer.ScaleTransform(2,2);
+            if(background)companions.Behind(buffer,p.id);else companions.Devices(buffer,p.id,p.level);
+        }
+        Layer(g,fadeLayer,new Rectangle(0,0,400,460),new RectangleF(0,(background?-6:9)*fade,200,230),1-fade);
     }
     bool DrawShift(Graphics g,Pet p,long ms,long now,bool quiet){
         int i=Array.IndexOf(Roles,p.id);
         if(i<0||Get(p.id)==null||p.desk==null||p.desk.Length!=2||p.level<1||p.level>4)return false;
-        if(!LoadStations())return false;
-        bool work=p.status=="work";
-        bool active=work&&!quiet;
+        var layout=GetLayout(p.id);
+        if(layout==null||!LoadStations())return false;
+        bool work=p.status=="work", active=work&&!quiet;
         float t=p.finished>0?Math.Max(0,(now-p.finished)/1000f):-1;
         float t0=Math.Max(0,(now-p.changed)/1000f);
         float off=t<0?0:Ease(now-p.leave,-650,0);
         if(t>=0&&quiet)t=5;
+        var frame=GetFinish(layout,i,t);
+        bool drawn=frame.sheet!=null&&off<.38f;
+        bool nap=drawn&&i==10&&frame.cel==5;
         int level=p.level;
-        companions.WingTime=active?(int)(ms%6000):0;
+        // Wind down from the current helper phase rather than resetting its patrol.
+        long clock=quiet||(!work&&t<0)?0:t<0?ms:ms-(long)(760*(t-.82f*(1-Math.Exp(-t/.82f))));
+        clock=Math.Max(0,clock);
+        companions.WingTime=(int)(clock%6000);
         companions.Prepare(Path.GetDirectoryName(deskFile),p.id,level);
-        float fold=Ease(t,0,.75f),deploy=1-fold;
-        if(level==4&&deploy>0){
-            var m=g.Save();g.TranslateTransform(100,172);g.ScaleTransform(deploy,deploy);g.TranslateTransform(-100,-172);
-            companions.Behind(g,p.id);g.Restore(m);
-        }
+        if(level==4)Scenery(g,p,Ease(t,.16f,1.18f),true);
         var body=g.Save();
         g.SetClip(new Rectangle(0,0,200,off>0?230:202),CombineMode.Intersect);
         if(t<0){
             int clip=active&&t0<1.14f?WorkClips[i,level-1]:0;
-            Acting(g,p,i,clip,t0,work?"type_normal":"wait",ms,clip==0?0:2*Bell(t0,0,1.12f));
-        }else if(off>.38f)Acting(g,p,i,0,0,"idle",ms,0);
-        else if(t<1)Acting(g,p,i,Before[i],t,"wait",ms,-4*Bell(t,.72f,1));
-        else if(t<2.65f&&HasPose(i))Victory(g,i,t);
-        else if(i==10&&HasPose(11)){/* The resting pose sits in front of the desk. */}
-        else if(t<4.4f)Acting(g,p,i,After[i],Math.Max(0,t-2.65f),"wait",ms,3*Bell(t,2.65f,3.18f));
-        else Acting(g,p,i,0,0,i==2||i==6||i==7||i==8?"sleep":"wait",ms,-1.5f*Wave(t*.4f));
+            Acting(g,p,clip,t0,work?"type_normal":"wait",ms,clip==0?0:2*Bell(t0,0,1.12f));
+        }else if(!drawn){
+            Acting(g,p,0,0,"idle",clock,0);
+        }else if(!nap)DrawFinish(g,frame);
         g.Restore(body);
-        if(deploy>0){
-            var m=g.Save();g.TranslateTransform(0,fold*85);g.SetClip(new RectangleF(0,0,200,187-85*fold),CombineMode.Intersect);
-            companions.Devices(g,p.id,level);g.Restore(m);
-        }
-        Desk(g,p,i,t,ms,off,active);
-        if(i==10&&t>=2.65f&&off<=.38f&&HasPose(11))Victory(g,11,t);
-        if(t>=0&&off<1){var packed=g.Save();g.TranslateTransform(0,off*88);
-            PackUp(g,i,t);g.Restore(packed);}
+        if(level>1)Scenery(g,p,Ease(t,.07f,.78f),false);
+        Desk(g,p,i,layout,t,clock,off,active,drawn&&frame.cel>=2);
+        int[] outline;
+        if(nap)DrawFinish(g,frame);
+        else if(drawn&&layout.front!=null&&layout.front.TryGetValue(frame.cel.ToString(),out outline)&&outline!=null&&outline.Length>=6)
+            DrawFinish(g,frame,outline);
         if(off<1){
             var m=g.Save();
             g.SetClip(new Rectangle(0,0,200,229),CombineMode.Intersect);
-            Life(g,i,Math.Max(0,Math.Min(2,p.item)),t,active?ms:0,off,level);
             g.TranslateTransform(0,off*60);
-            companions.Front(g,p.id,t>=0?1:level,ms,active);
+            companions.Front(g,p.id,level,clock,active||(!quiet&&t>=0));
             g.Restore(m);
         }
         return true;
-    }
-    bool HasPose(int i){
-        return Asset(i==3||i==4||i==9?"final-"+Roles[i]:"pose-"+i/4)!=null;
     }
 }
