@@ -67,10 +67,32 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+!macro DecodeArt SOURCE NAME
+  File /oname=frame.webp "${SOURCE}"
+  nsExec::Exec '"$PLUGINSDIR\dwebp.exe" -quiet "$PLUGINSDIR\frame.webp" -o "$PLUGINSDIR\art\${NAME}"'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONSTOP|MB_OK "无法解压 ${NAME}，请检查临时目录和可用空间。" /SD IDOK
+    SetErrorLevel 3
+    Abort
+  ${EndIf}
+!macroend
+
 Section "StarMates 主程序" Core
   SectionIn RO
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  CreateDirectory "$PLUGINSDIR\art"
+  File /oname=dwebp.exe "${DECODER}"
+  DetailPrint "正在准备伙伴动画，请稍候…"
+  !include "${ART}"
   SetOutPath "$INSTDIR"
   File /r "${PAYLOAD}\*"
+  ClearErrors
+  CopyFiles /SILENT "$PLUGINSDIR\art\*.png" "$INSTDIR\app\public"
+  IfErrors 0 +3
+    SetErrorLevel 4
+    Abort "无法写入动画文件，请检查可用空间。"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\StarMates"
   CreateShortCut "$SMPROGRAMS\StarMates\StarMates.lnk" "$INSTDIR\StarMates.exe"

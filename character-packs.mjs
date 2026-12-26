@@ -1,13 +1,38 @@
 import fs from 'node:fs/promises';
+import {createWriteStream} from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import {members} from './public/members.js';
 
+export const OFFICIAL_PACKS = {
+  a: {
+    id: 'a',
+    label: '角色包 A',
+    sizeText: '约 78 MiB',
+    roles: ['deepseek', 'gpt', 'claude', 'gemini', 'qwen'],
+    sources: [
+      {name: 'Gitee', url: 'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Characters-2.2.0-A.zip'},
+      {name: 'GitHub', url: 'https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-A.zip'}
+    ]
+  },
+  b: {
+    id: 'b',
+    label: '角色包 B',
+    sizeText: '约 87 MiB',
+    roles: ['grok', 'kimi', 'glm', 'minimax', 'doubao', 'intern'],
+    sources: [
+      {name: 'Gitee', url: 'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip'},
+      {name: 'GitHub', url: 'https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip'}
+    ]
+  }
+};
+
 const ALLOWED_EXT = new Set(['.png', '.json', '.txt', '.md']);
 const MAX_PNG_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_BYTES = 1 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
 const MAX_FILES = 4000;
 const INVALID_SEGMENT = /[<>:"|?*\x00-\x1f]/;
 
@@ -353,5 +378,113 @@ export async function importCharacterPackZip(zipPath, packsDir) {
   } finally {
     await fh.close().catch(() => {});
     await fs.rm(stageDir, {recursive: true, force: true}).catch(() => {});
+  }
+}
+
+async function downloadToFile(url, destFile, {fetchImpl = fetch, signal, onProgress, timeoutMs = 25000} = {}) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason || new Error('cancelled'));
+  if (signal) {
+    if (signal.aborted) throw new PackImportError('已取消下载。', 499);
+    signal.addEventListener('abort', onAbort, {once: true});
+  }
+  let timer;
+  const resetTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs);
+  };
+  let out;
+  try {
+    resetTimer();
+    const res = await fetchImpl(url, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {'User-Agent': 'StarMates/2.2.0'}
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.body) throw new Error('empty body');
+    const total = Number(res.headers.get('content-length')) || 0;
+    if (total > MAX_DOWNLOAD_BYTES) throw new PackImportError('远程文件体积超过限制。', 413);
+
+    await fs.mkdir(path.dirname(destFile), {recursive: true});
+    out = createWriteStream(destFile);
+    const reader = res.body.getReader();
+    let received = 0;
+    let checkedMagic = false;
+    let headBuf = Buffer.alloc(0);
+
+    while (true) {
+      resetTimer();
+      const {done, value} = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+      if (!checkedMagic) {
+        headBuf = Buffer.concat([headBuf, chunk]);
+        if (headBuf.length >= 4) {
+          checkedMagic = true;
+          if (headBuf[0] !== 0x50 || headBuf[1] !== 0x4b) {
+            throw new Error('not a zip stream');
+          }
+        }
+      }
+      received += chunk.length;
+      if (received > MAX_DOWNLOAD_BYTES) throw new PackImportError('远程文件体积超过限制。', 413);
+      if (!out.write(chunk)) {
+        await new Promise((resolve, reject) => {
+          out.once('drain', resolve);
+          out.once('error', reject);
+        });
+      }
+      onProgress?.({received, total});
+    }
+    if (!checkedMagic || received < 22) throw new Error('incomplete zip');
+    await new Promise((resolve, reject) => {
+      out.once('finish', resolve);
+      out.once('error', reject);
+      out.end();
+    });
+  } catch (e) {
+    if (out) out.destroy();
+    await fs.rm(destFile, {force: true}).catch(() => {});
+    if (signal?.aborted) throw new PackImportError('已取消下载。', 499);
+    if (e instanceof PackImportError) throw e;
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export async function downloadAndImportPack(packDef, packsDir, {fetchImpl = fetch, signal, onProgress} = {}) {
+  const tmpZip = path.join(path.dirname(packsDir), `.pack-dl-${packDef.id}-${process.pid}-${crypto.randomBytes(4).toString('hex')}.zip`);
+  try {
+    let lastError;
+    let usedSource = '';
+    for (let i = 0; i < packDef.sources.length; i++) {
+      const src = packDef.sources[i];
+      if (signal?.aborted) throw new PackImportError('已取消下载。', 499);
+      onProgress?.({stage: 'downloading', source: src.name, received: 0, total: 0, fallback: i > 0});
+      try {
+        await downloadToFile(src.url, tmpZip, {
+          fetchImpl,
+          signal,
+          onProgress: ({received, total}) => onProgress?.({stage: 'downloading', source: src.name, received, total, fallback: i > 0})
+        });
+        usedSource = src.name;
+        lastError = null;
+        break;
+      } catch (e) {
+        if (signal?.aborted || (e instanceof PackImportError && e.status === 499)) throw new PackImportError('已取消下载。', 499);
+        lastError = e;
+      }
+    }
+    if (lastError) {
+      throw new PackImportError(`下载 ${packDef.label} 失败（已尝试所有下载源），请检查网络后重试。`, 502);
+    }
+    if (signal?.aborted) throw new PackImportError('已取消下载。', 499);
+    onProgress?.({stage: 'installing', source: usedSource});
+    return await importCharacterPackZip(tmpZip, packsDir);
+  } finally {
+    await fs.rm(tmpZip, {force: true}).catch(() => {});
   }
 }

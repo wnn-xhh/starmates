@@ -2,11 +2,11 @@ import fs from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import {Office,preview,preferences} from './state-engine.mjs';
+import {Office,preview,preferences,defaults} from './state-engine.mjs';
 import {dayKey,leaderboard,members,workstations} from './public/members.js';
 import {reactions} from './public/reactions.js';
 import {watchActivity,watchAntigravity} from './watcher.mjs';
-import {importCharacterPackZip,inspectInstalledPacks,PackImportError} from './character-packs.mjs';
+import {OFFICIAL_PACKS,downloadAndImportPack,importCharacterPackZip,inspectInstalledPacks,PackImportError} from './character-packs.mjs';
 
 async function load(file,fallback){
   try{return JSON.parse(await fs.readFile(file,'utf8'));}catch{return fallback;}
@@ -44,7 +44,9 @@ export async function motionAsset(packs,params){
   }catch{return;}
 }
 export async function officeService(dir,rescan,desktop){
-  const configFile=path.join(dir,'starmates.json'), statsFile=path.join(dir,'activity-stats.json');
+  const localPreview=desktop&&process.env.STARMATES_PREVIEW_PACKS;
+  const configFile=path.join(dir,localPreview?'starmates-preview.json':'starmates.json');
+  const statsFile=path.join(dir,localPreview?'activity-preview.json':'activity-stats.json');
   const packs=(desktop&&process.env.STARMATES_PREVIEW_PACKS)||path.join(desktop?path.dirname(dir):dir,'characters');
   if(!desktop){
     try{await fs.copyFile(path.join(dir,'deskmates.json'),configFile,fs.constants.COPYFILE_EXCL);}
@@ -52,10 +54,12 @@ export async function officeService(dir,rescan,desktop){
   }
   let config={};
   try{config=preferences(await load(configFile,{}));}catch{}
-  const office=new Office(config,await load(statsFile,{}));
+  const bondsFile=path.join(dir,localPreview?'bonds-preview.json':'bonds.json');
+  const office=new Office(config,await load(statsFile,{}),Math.random,await load(bondsFile,{}));
   const streams=new Set();
   let desktopVisible=true;
   let packsVersion=1;
+  let packJob=null,packAbort=null;
   // Keep the native player's emote01…09 lines in the same order as the gallery.
   const tapLines=Object.fromEntries(Object.entries(reactions).map(([id,items])=>[id,items.map(([,line])=>line)]));
   let board={list:[],crown:''},day='',last='',demo,records=[],lastCrown=0,activeSince=0,lastScan=0;
@@ -74,11 +78,15 @@ export async function officeService(dir,rescan,desktop){
     const now=Date.now();
     if(dayKey(now)!==day)rank(now);
     if(demo?.expires<=now)demo=null;
+    office.suspended=!!demo||!desktopVisible;
     const current=office.snapshot(now);
     if(!streams.size)return;
     const {mapping,...settings}=office.settings;
     const view=demo||current;
-    const json=JSON.stringify({...view,desktop,desktopVisible,packsVersion,settings,scanned:lastScan,
+    if(settings.recordBonds&&desktop&&!demo&&current.meeting&&office.countableVisit)
+      office.bonds.offered(current.meeting);
+    // Continue tracking real tasks during a preview, without replaying missed invitations.
+    const json=JSON.stringify({...view,desktop,desktopVisible,packsVersion,packJob,settings,scanned:lastScan,
       crown:settings.crowns?(demo?demo.crown:board.crown):'',
       pets:view.pets.map(p=>({...p,line:settings.dialogue&&settings.mode!=='quiet'?p.line:'',name:members[p.id][0],color:members[p.id][1],
         tapLines:desktop?tapLines[p.id]:undefined,
@@ -103,6 +111,10 @@ export async function officeService(dir,rescan,desktop){
   const stop=watchActivity(onActivity);
   const stopAntigravity=watchAntigravity(onActivity);
   function persist(){
+    if(office.bonds.dirty){
+      office.bonds.dirty=false;
+      statsQueue=statsQueue.then(()=>save(bondsFile,office.bonds.rows)).catch(()=>{office.bonds.dirty=true;});
+    }
     if(office.dirty){
       office.dirty=false;
       statsQueue=statsQueue.then(()=>save(statsFile,office.stats)).catch(()=>{office.dirty=true;});
@@ -125,10 +137,12 @@ export async function officeService(dir,rescan,desktop){
       publish();
     },
     async close(){
+      packAbort?.abort();
       stop();stopAntigravity();
       clearInterval(tick);clearInterval(periodic);clearInterval(heartbeat);clearTimeout(timer);
       for(const client of streams)client.end();
-      office.tick(Date.now());await Promise.all([configQueue,packQueue,persist()]);
+      await Promise.all([configQueue,packQueue]);
+      office.tick(Date.now());await persist();
     },
     async route(req,res,url,send){
       const json=obj=>send(200,'application/json',JSON.stringify(obj));
@@ -136,9 +150,16 @@ export async function officeService(dir,rescan,desktop){
         res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
         streams.add(res);res.on('close',()=>streams.delete(res));publish(true);return;
       }
+      if(req.method==='GET'&&url.pathname==='/api/pet/bonds'){
+        const pair=url.searchParams.get('pair');
+        if(pair===null)return json(office.bonds.summary());
+        const story=office.bonds.story(pair);
+        return story?json(story):send(404,'text/plain','这段故事还没有解锁');
+      }
       if(req.method==='GET'&&url.pathname==='/api/pet/settings'){
         const installed=await inspectInstalledPacks(packs);
-        return json({settings:office.settings,stats:office.stats,desktop,installed,packsVersion});
+        const timingDefaults=Object.fromEntries(Object.entries(defaults).filter(([key])=>key.endsWith('Sec')));
+        return json({settings:office.settings,timingDefaults,stats:office.stats,desktop,installed,packsVersion,packJob});
       }
       if(req.method==='POST'&&url.pathname==='/api/pet/packs/import'){
         const ct=(req.headers['content-type']||'').split(';')[0].trim().toLowerCase();
@@ -200,9 +221,68 @@ export async function officeService(dir,rescan,desktop){
       for await(const chunk of req){raw+=chunk;if(raw.length>32768)return send(413,'text/plain','数据过大');}
       try{
         const value=JSON.parse(raw);
+        if(desktop&&url.pathname==='/api/pet/performed')
+          return json({counted:office.settings.recordBonds&&office.bonds.complete(value.start,Date.now())});
         if(desktop&&url.pathname==='/api/pet/visibility'&&typeof value.visible==='boolean'){
           if(desktopVisible!==value.visible){desktopVisible=value.visible;publish();}
           return json({ok:true});
+        }
+        if(url.pathname==='/api/pet/packs/cancel'){
+          if(packAbort&&packJob?.active){
+            packAbort.abort();
+            return json({ok:true});
+          }
+          return json({ok:false});
+        }
+        if(url.pathname==='/api/pet/packs/install'){
+          const target=value?.pack;
+          if(!['a','b','all'].includes(target))return send(400,'application/json',JSON.stringify({error:'无效的角色包选项。'}));
+          if(packJob?.active)return send(409,'application/json',JSON.stringify({error:'正在下载安装角色包，请稍候。'}));
+          const list=target==='all'?[OFFICIAL_PACKS.a,OFFICIAL_PACKS.b]:[OFFICIAL_PACKS[target]];
+          const controller=packAbort=new AbortController();
+          const jobId=Date.now();
+          packJob={id:jobId,active:true,pack:target,step:1,totalSteps:list.length,currentId:list[0].id,label:list[0].label,stage:'downloading',source:list[0].sources[0].name,received:0,total:0,percent:0,message:`正在准备下载${list[0].label}…`,error:'',imported:[]};
+          publish(true);
+          const task=packQueue.then(async()=>{
+            const importedAll=new Set();
+            let lastEmit=0;
+            try{
+              for(let i=0;i<list.length;i++){
+                const def=list[i];
+                packJob={...packJob,step:i+1,currentId:def.id,label:def.label,stage:'downloading',source:def.sources[0].name,received:0,total:0,percent:0,message:`正在连接 ${def.sources[0].name} 下载${def.label}…`};
+                publish(true);
+                const result=await downloadAndImportPack(def,packs,{
+                  signal:controller.signal,
+                  onProgress:p=>{
+                    const now=Date.now();
+                    const percent=p.stage==='installing'?100:p.total>0?Math.min(99,Math.round(p.received*100/p.total)):0;
+                    const msg=p.stage==='installing'
+                      ?`正在解压并安装${def.label}…`
+                      :`正在从 ${p.source} 下载${def.label}${p.fallback?'（已自动切换备用源）':''}…`;
+                    packJob={...packJob,stage:p.stage,source:p.source,received:p.received??packJob.received,total:p.total??packJob.total,percent,message:msg};
+                    if(p.stage==='installing'||p.received===0||now-lastEmit>=180){lastEmit=now;publish(true);}
+                  }
+                });
+                for(const id of result.imported)importedAll.add(id);
+                packsVersion++;
+                packJob={...packJob,imported:[...importedAll]};
+                publish(true);
+              }
+              const ordered=Object.keys(members).filter(id=>importedAll.has(id));
+              const names=ordered.map(id=>members[id][0]).join('、');
+              packJob={...packJob,active:false,stage:'done',percent:100,imported:ordered,error:'',message:`安装完成！已启用 ${ordered.length} 位伙伴（${names}），立绘和桌宠已自动生效。`};
+              publish(true);
+            }catch(e){
+              const cancelled=controller.signal.aborted||(e instanceof PackImportError&&e.status===499);
+              const msg=cancelled?'已取消下载。':(e instanceof PackImportError?e.message:'下载或安装失败，请检查网络后重试。');
+              packJob={...packJob,active:false,stage:cancelled?'cancelled':'error',error:cancelled?'':msg,message:msg};
+              publish(true);
+            }finally{
+              if(packAbort===controller)packAbort=null;
+            }
+          });
+          packQueue=task.catch(()=>{});
+          return json({ok:true,job:packJob});
         }
         if(url.pathname==='/api/pet/preview'){
           demo=value.scene==='reset'?null:preview(value.id,value.peer,value.scene,Date.now(),office.settings);
@@ -214,6 +294,10 @@ export async function officeService(dir,rescan,desktop){
             const next={...office.settings,...edit};
             if(next.idleFirst&&next.idleFirst===next.idleSecond)throw Error('duplicate');
             await save(configFile,next);
+            office.setRecording(next.recordBonds);
+            if('visits' in edit||'area' in edit||'mode' in edit||'size' in edit){
+              office.cancelVisit(Date.now());office.nextVisit=0;
+            }
             office.settings=next;
             // A deliberate change of idle companions takes effect without waiting
             // for the post-task stay, but never displaces ongoing work.

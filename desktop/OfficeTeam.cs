@@ -90,7 +90,7 @@ internal sealed partial class DeskHelpers {
             if(wing==1)g.ScaleTransform(-1,1);
             g.RotateTransform(-14f+4.4f*beat-4*reach);
             g.ScaleTransform(.259f,.200f);
-            g.DrawImage(fantasy,new Rectangle(-318,-445,318,505),Tile(619,64,937,569),GraphicsUnit.Pixel);
+            Sample(g,fantasy,new Rectangle(-318,-445,318,505),Tile(619,64,937,569),210);
             g.Restore(save);
         }
     }
@@ -165,10 +165,11 @@ internal sealed partial class DeskHelpers {
                 g.SetClip(path,mode);
                 g.DrawImageUnscaled(sheet,-tile.X,-tile.Y);
             }
-            return b;
+            using(b)return Filter(b,new Rectangle(Point.Empty,b.Size),128);
         }
         internal void Draw(Graphics g,float x,float y,float width,float angle,float swing,bool flip=false){
             var state=g.Save();
+            g.InterpolationMode=InterpolationMode.Bilinear;
             g.TranslateTransform(x,y);
             if(flip)g.ScaleTransform(-1,1);
             g.RotateTransform(angle);

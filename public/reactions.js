@@ -221,3 +221,55 @@ export function reactionPlayer(container){
   reduced.addEventListener('change',stop);
   return {play,stop};
 }
+
+// The stage and the native window consume the same encounter clock and cues.
+// Keep the existing portrait underneath for older or partial character packs.
+export function playPartner(img,m){
+  const host=img.closest('[data-visit]');
+  if(!host||host.dataset.visit!==String(m?.start)||!m?.beats||
+     matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const id=img.dataset.role;
+  const beat=m.beats[id===m.from?0:1];
+  const controller=new AbortController();
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=256;
+  canvas.setAttribute('aria-hidden','true');
+  const ctx=canvas.getContext('2d');
+  const clips=new Map();
+  let last=null;
+  for(const key of new Set([beat.cue,beat.feature,beat.response].filter(Boolean))){
+    loadFrames(id,String(key).padStart(2,'0'),controller.signal)
+      .then(data=>clips.set(key,data)).catch(()=>{});
+  }
+  function tick(){
+    const t=Date.now()-m.start;
+    if(!host.isConnected||!img.isConnected||t>=5720){
+      controller.abort();
+      img.style.visibility='';
+      canvas.remove();
+      return;
+    }
+    const after=t>=beat.exit;
+    const middle=!after&&t>=beat.hold;
+    const data=clips.get(after?beat.response:middle?beat.feature:beat.cue);
+    const active=data&&!host.classList.contains('contact')&&
+      t>=beat.enter;
+    if(active){
+      let pos=(t-(after?beat.exit:middle?beat.hold:beat.enter))%data.ms.reduce((a,b)=>a+b,0),index=0;
+      while(index<data.ms.length-1&&pos>=data.ms[index])pos-=data.ms[index++];
+      const frame=data.images.get(data.frames[index]);
+      if(last!==frame){
+        ctx.clearRect(0,0,256,256);
+        ctx.drawImage(frame,0,0,256,256);
+        last=frame;
+      }
+      if(!canvas.isConnected)img.after(canvas);
+      img.style.visibility='hidden';
+    }else if(canvas.isConnected){
+      img.style.visibility='';
+      canvas.remove();
+    }
+    setTimeout(tick,active?40:85);
+  }
+  tick();
+}

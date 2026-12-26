@@ -1,11 +1,13 @@
 import {paginate,changePage} from './paging.js';
 import {icon} from './icons.js';
+import {toolIcon} from './tool-icons.js';
 import {mountOffice} from './office.js';
 import {short, sum, trend, donut, palette, escapeText as esc} from './charts.js';
 import {officialPrice,referenceFX,convert,ecbPage,verifiedOn,setDownloadedPrices,catalogNames} from './pricing.js';
 const $ = s=>document.querySelector(s);
 document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
 let data, active, bins=[], mode='tokens', detail='models', tab='rate', sort='tokens', search='', loading=false;
+let toolCatalog=[], toolsLoading=false, toolState='all', toolCat='all', toolQuery='', launchingTool='';
 const nf=n=>n.toLocaleString('en-US');
 let homePeriod='today';
 let currency=(localStorage.getItem('starmates.currency')??localStorage.getItem('tokenscope.currency'))==='USD'?'USD':'CNY';
@@ -192,23 +194,169 @@ function details(s,full){
     (full&&!isDay?'<div class="filters"><label class="search-box">'+icon('search')+'<input id="search" placeholder="搜索模型（按 / 聚焦）" aria-label="搜索模型" value="'+esc(search)+'">'+(search?'<button type="button" class="clear-search" data-clear-search="search" aria-label="清空搜索">×</button>':'')+'</label><select id="sort" aria-label="排序"><option value="tokens">按用量排序</option><option value="requests">按使用次数排序</option><option value="cost">按预估费用排序</option></select></div>':'')+
     '<div id="table-area">'+(isDay?dayTable(s):modelTable(s,full))+'</div></article>';
 }
+async function loadTools(refresh=false){
+  if(toolsLoading)return;
+  toolsLoading=true;
+  if(route()==='sources')render();
+  try{
+    const res=await fetch('/api/tools'+(refresh?'?refresh=1':''));
+    if(!res.ok)throw Error();
+    const json=await res.json();
+    toolCatalog=Array.isArray(json.tools)?json.tools:[];
+    if(refresh)toast('已完成本机工具重新检测');
+  }catch{
+    if(refresh)toast('检测本机工具失败，请重试');
+  }finally{
+    toolsLoading=false;
+    if(route()==='sources')render();
+  }
+}
+async function openTool(name){
+  if(!name||launchingTool)return;
+  launchingTool=name;
+  render();
+  try{
+    const res=await fetch('/api/tools/launch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+    const json=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(json.error||('无法打开 '+name));
+    toast(json.message||('正在打开 '+name));
+  }catch(e){
+    toast(e.message||('无法打开 '+name));
+  }finally{
+    launchingTool='';
+    if(route()==='sources')render();
+  }
+}
+function mergedTools(){
+  const bySource=new Map((data?.sources||[]).map(s=>[s.name,s]));
+  const totalsByName=new Map();
+  for(const r of data?.records||[]){
+    for(const key of r.via?[r.source,r.via]:[r.source]){
+      let entry=totalsByName.get(key);
+      if(!entry){entry={total:clean(),charges:{}};totalsByName.set(key,entry);}
+      add(entry.total,r);
+      addCharges(entry.charges,r.charges);
+    }
+  }
+  const seen=new Set();
+  const list=toolCatalog.map((meta,index)=>{
+    seen.add(meta.name);
+    const src=bySource.get(meta.name)||{};
+    const rec=totalsByName.get(meta.name)||{total:clean(),charges:{}};
+    const tokens=sum(rec.total);
+    return {
+      ...meta,
+      index,
+      files:src.files||0,
+      errors:src.errors||0,
+      invalid:src.invalid||0,
+      activities:src.activities||{},
+      shared:src.shared||0,
+      location:src.location||'',
+      total:rec.total,
+      tokens,
+      charges:rec.charges,
+      measured:tokens>0
+    };
+  });
+  for(const src of data?.sources||[]){
+    if(seen.has(src.name))continue;
+    const rec=totalsByName.get(src.name)||{total:clean(),charges:{}};
+    const tokens=sum(rec.total);
+    list.push({
+      name:src.name,vendor:'',category:'cli',categoryLabel:'本机工具',summary:'在本机发现的 AI 工具',downloadUrl:'',
+      installed:true,hasData:true,canLaunch:false,launchKind:'',launchLabel:'',evidence:[src.location||'应用数据目录'],
+      index:list.length,files:src.files||0,errors:src.errors||0,invalid:src.invalid||0,activities:src.activities||{},
+      shared:src.shared||0,location:src.location||'',total:rec.total,tokens,charges:rec.charges,measured:tokens>0
+    });
+  }
+  const rank=t=>t.installed&&t.measured?0:t.installed?1:t.measured||t.hasData?2:3;
+  return list.sort((a,b)=>rank(a)-rank(b)||(b.tokens-a.tokens)||a.index-b.index);
+}
+function toolCardsMarkup(all){
+  const q=toolQuery.trim().toLowerCase();
+  const filtered=all.filter(t=>{
+    if(toolState==='installed'&&!t.installed)return false;
+    if(toolState==='measured'&&!t.measured)return false;
+    if(toolState==='missing'&&t.installed)return false;
+    if(toolCat!=='all'&&t.category!==toolCat)return false;
+    if(!q)return true;
+    return [t.name,t.vendor,t.summary,t.categoryLabel,...(t.evidence||[])].some(v=>String(v||'').toLowerCase().includes(q));
+  });
+  if(!filtered.length){
+    return '<div class="tools-empty"><strong>没有找到匹配的工具</strong><p>试试切换筛选状态或清空搜索关键词。</p></div>';
+  }
+  return '<div class="tool-grid">'+filtered.map(t=>{
+    const issues=t.errors||t.invalid;
+    const activity=Object.entries(t.activities||{}).map(([k,v])=>nf(v)+' 条'+k).join(' · ');
+    const badgeCls=issues?'warn':t.installed&&t.measured?'measured':t.installed?'installed':t.measured||t.hasData?'data':'missing';
+    const badgeText=issues?'部分不可读':t.installed&&t.measured?'已安装 · 有用量':t.installed?'已安装':t.measured?'已有记录':t.hasData?'仅留数据':'未安装';
+    const charge=chargesText(t.charges);
+    const metaParts=[];
+    if(t.measured)metaParts.push('<span>Token <b>'+short(t.tokens,2)+'</b></span>');
+    if(t.files)metaParts.push('<span>记录 <b>'+nf(t.files)+'</b> 份</span>');
+    if(charge)metaParts.push('<span>费用 <b>'+esc(charge)+'</b></span>');
+    if(!metaParts.length&&activity)metaParts.push('<span>'+esc(activity)+'</span>');
+    if(!metaParts.length&&t.evidence?.length)metaParts.push('<span>'+esc(t.evidence.join(' · '))+'</span>');
+    const busy=launchingTool===t.name;
+    const openBtn=t.canLaunch
+      ?`<button type="button" class="tool-btn primary" data-launch-tool="${esc(t.name)}" title="${esc(t.launchLabel)}" ${launchingTool?'disabled':''}>${icon('play')}${busy?'正在打开…':esc(t.launchLabel||'打开')}</button>`
+      :'';
+    const usageBtn=t.measured
+      ?`<button type="button" class="tool-btn subtle" data-agent="${esc(t.name)}">查看用量 ${icon('arrow')}</button>`
+      :'';
+    const dlBtn=t.downloadUrl
+      ?`<a class="tool-btn ${t.installed?'ghost':'primary'}" href="${esc(t.downloadUrl)}" target="_blank" rel="noopener noreferrer">${icon(t.installed?'launch':'download')}${t.installed?'官网':'官网下载'}</a>`
+      :'';
+    const extraNote=t.shared?`<p class="tool-note">${t.shared} 条记录与 MiniMax Agent 共享，总览已去重</p>`:'';
+    return `<article class="tool-card ${t.installed?'is-installed':'is-missing'} ${t.measured?'has-usage':''}">
+      <div class="tool-top">
+        <span class="tool-icon-wrap">${toolIcon(t.name)}</span>
+        <div class="tool-title">
+          <h3>${esc(t.name)}</h3>
+          <small>${esc([t.vendor,t.categoryLabel].filter(Boolean).join(' · '))}</small>
+        </div>
+        <span class="tool-pill ${badgeCls}">${badgeText}</span>
+      </div>
+      <p class="tool-desc">${esc(t.summary)}</p>
+      ${metaParts.length?`<div class="tool-metrics">${metaParts.join('')}</div>`:''}
+      ${extraNote}
+      <div class="tool-foot">${openBtn}${usageBtn}${dlBtn}</div>
+    </article>`;
+  }).join('')+'</div>';
+}
 function sources(){
-  const agents=data.sources.map(source=>{
-    const total=clean(),charges={};
-    for(const r of data.records)if(matchesAgent(r,source.name)){add(total,r);addCharges(charges,r.charges);}
-    return {...source,total,charges};
-  }).sort((a,b)=>sum(b.total)-sum(a.total)||a.name.localeCompare(b.name));
-  const counted=agents.filter(a=>sum(a.total)>0).length;
-  const page=paginate('sources',agents);
-  const rows=page.rows.map(a=>{
-    const measured=sum(a.total)>0, issues=a.errors||a.invalid;
-    const activity=Object.entries(a.activities||{}).map(([k,v])=>nf(v)+' 条'+k).join('，');
-    const status=issues?'部分记录不可读':measured?'已有用量':activity?'仅活动记录':'已发现';
-    const note=[activity,a.shared?a.shared+' 条与 MiniMax Agent 共享，总览已去重':'',!measured&&!activity?'还没有每次使用的详细记录':''].filter(Boolean).join(' · ');
-    return '<tr><td><div class="model-id"><span class="model-icon">'+icon(measured?'terminal':'monitor')+'</span><div><strong>'+esc(a.name)+'</strong><small>'+esc(a.location||'用量日志')+'</small></div></div></td><td><span class="source-state '+(measured?'measured':'')+'">'+status+'</span></td><td>'+a.files+'</td><td class="strong">'+(measured?nf(sum(a.total)):'—')+'</td><td>'+esc(chargesText(a.charges)||'—')+'</td><td class="coverage">'+esc(note||'可按模型和日期查看')+'</td><td>'+(measured?'<button class="plain-link" data-agent="'+esc(a.name)+'">查看用量 '+icon('arrow')+'</button>':'—')+'</td></tr>';
-  }).join('');
-  return '<article class="panel detail-panel"><div class="panel-heading">'+panelTitle('database','本机工具')+'<span class="muted">发现 '+agents.length+' 个工具 · '+counted+' 个有 Token 记录 · 全部时间</span></div><div class="table-scroll"><table class="sources-table"><thead><tr><th>工具名称 / 检测位置</th><th>记录状态</th><th>数据文件</th><th>历史 Token</th><th>工具记录的费用</th><th>统计说明</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'+page.controls+'</article>'+
-    '<article class="panel definitions"><div class="panel-heading">'+panelTitle('sliders','怎么算的？')+'<button data-action="billing">'+icon('cost')+'费用设置</button></div><dl><div><dt>查找工具</dt><dd>在这台电脑上查找已安装的 AI 工具和使用记录。每分钟更新一次，也可以点「刷新」立即查看。</dd></div><div><dt>输入复用比例</dt><dd>输入内容中，直接重复利用已有内容的比例。每分钟用量按所选时段已过去的分钟数计算。</dd></div><div><dt>费用来源</dt><dd>用官网价格或你填写的单价估算费用。切换币种只改变显示，登记的实付金额始终以人民币保存，积分另算。</dd></div><div><dt>重复记录</dt><dd>如果 MiniMax Agent 通过 OpenCode 完成一次任务，两个工具下都能看到这条记录。合计时只算一次。</dd></div></dl></article>';
+  if(!toolCatalog.length&&!toolsLoading)loadTools(false);
+  const all=mergedTools();
+  const installedCount=all.filter(t=>t.installed).length;
+  const measuredCount=all.filter(t=>t.measured).length;
+  const launchCount=all.filter(t=>t.canLaunch).length;
+  const missingCount=all.length-installedCount;
+  const cats=[['all','全部类型'],['ide','AI 编辑器'],['cli','命令行'],['desktop','桌面应用'],['extension','编辑器扩展']];
+  return `<section class="panel tools-hero">
+      <div class="tools-stats">
+        <div class="tools-stat"><strong>${installedCount}<span> / ${all.length}</span></strong><small>本机已安装</small></div>
+        <div class="tools-stat"><strong>${measuredCount}</strong><small>有用量记录</small></div>
+        <div class="tools-stat"><strong>${launchCount}</strong><small>可一键打开</small></div>
+      </div>
+      <button type="button" id="rescan-tools" class="${toolsLoading?'spinning':''}" ${toolsLoading?'disabled':''}>${icon('refresh')}${toolsLoading?'检测中…':'重新检测本机工具'}</button>
+    </section>
+    <section class="panel tools-hub">
+      <div class="tools-toolbar">
+        <div class="seg" role="group" aria-label="按安装状态筛选">
+          <button type="button" data-tool-state="all" aria-pressed="${toolState==='all'}">全部 <em>${all.length}</em></button>
+          <button type="button" data-tool-state="installed" aria-pressed="${toolState==='installed'}">已安装 <em>${installedCount}</em></button>
+          <button type="button" data-tool-state="measured" aria-pressed="${toolState==='measured'}">有用量 <em>${measuredCount}</em></button>
+          <button type="button" data-tool-state="missing" aria-pressed="${toolState==='missing'}">未安装 <em>${missingCount}</em></button>
+        </div>
+        <div class="tools-right-filters">
+          <select id="tool-cat" aria-label="按工具类型筛选">${cats.map(([v,l])=>`<option value="${v}" ${v===toolCat?'selected':''}>${l}</option>`).join('')}</select>
+          <label class="search-box">${icon('search')}<input id="tool-search" type="search" placeholder="搜索工具名称或厂商（按 / 聚焦）" aria-label="搜索工具" value="${esc(toolQuery)}">${toolQuery?'<button type="button" class="clear-search" data-clear-search="tool-search" aria-label="清空搜索">×</button>':''}</label>
+        </div>
+      </div>
+      <div id="tools-area">${toolCardsMarkup(all)}</div>
+    </section>
+    <article class="panel definitions"><div class="panel-heading">${panelTitle('sliders','怎么算的？')}<button data-action="billing">${icon('cost')}费用设置</button></div><dl><div><dt>安装检测与启动</dt><dd>自动检测 Windows 安装登记、常见安装目录、系统 PATH 命令与主流编辑器扩展。已安装工具可直接点击打开，命令行工具将在新终端窗口中启动。</dd></div><div><dt>输入复用比例</dt><dd>输入内容中，直接重复利用已有内容的比例。每分钟用量按所选时段已过去的分钟数计算。</dd></div><div><dt>费用来源</dt><dd>用官网价格或你填写的单价估算费用。切换币种只改变显示，登记的实付金额始终以人民币保存，积分另算。</dd></div><div><dt>重复记录</dt><dd>如果 MiniMax Agent 通过 OpenCode 完成一次任务，两个工具下都能看到这条记录。合计时只算一次。</dd></div></dl></article>`;
 }
 function modelNames(){
   return [...new Set(data.records.map(r=>r.model))].sort((a,b)=>a.localeCompare(b));
@@ -302,7 +450,7 @@ function render(){
   document.body.dataset.page=page;
   $('.heading').hidden=page==='overview';
   office.shell();
-  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',showcase:'浏览 11 位伙伴的四级专属设备、生活用品、工作表情与收工动画',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',models:'按本机真实调用汇总，点模型名可查看对应伙伴',ledger:'按官网或自定义单价估算，实际支出可按日登记'})[page]||'';
+  $('#date-heading').textContent=({crew:'点开伙伴，看看她的故事和擅长的事',showcase:'浏览 11 位伙伴的四级专属设备、生活用品、工作表情与收工动画',office:'试试双人互动，调整桌宠的日常表现',ranking:'点开名字或形象，就能查看伙伴档案',settings:'调整伙伴在桌面上的表现',sources:'检测本机已安装的 AI 工具，支持一键打开、查看用量或前往官网下载',models:'按本机真实调用汇总，点模型名可查看对应伙伴',ledger:'按官网或自定义单价估算，实际支出可按日登记'})[page]||'';
   $('.date-select').hidden=hideFilters;selectedDay.hidden=hideFilters||$('#range').value!=='custom';
   agentFilter.hidden=hideFilters||!data;
   for(const b of currencyControl.children)b.setAttribute('aria-pressed',String(b.dataset.currency===currency));
@@ -358,7 +506,7 @@ async function reload(manual=false){
     clearTimeout(pricePoll);
     if(data.prices.updating)pricePoll=setTimeout(()=>reload(),3000);
     if(!['office','settings'].includes(route())||!$('#office-form')||manual)render();
-    if(manual){office.sync();toast('已刷新最新本机记录');}
+    if(manual){office.sync();loadTools(true);toast('已刷新最新本机记录');}
     $('#sync-status').innerHTML=fxNote()+'　·　最近同步 '+time(data.updated);
     $('#status').textContent=data.sources.some(s=>s.errors||s.invalid)?'部分记录没能读到，可以去「我的工具」查看。':'';
   }
@@ -431,7 +579,11 @@ document.addEventListener('click',e=>{
     const id=b.dataset.clearSearch;
     if(id==='search'){search='';render();$('#search')?.focus();}
     if(id==='price-search'){priceQuery='';render();$('#price-search')?.focus();}
+    if(id==='tool-search'){toolQuery='';render();$('#tool-search')?.focus();}
   }
+  else if(b.id==='rescan-tools'){loadTools(true);}
+  else if(b.dataset.toolState){toolState=b.dataset.toolState;render();}
+  else if(b.dataset.launchTool){openTool(b.dataset.launchTool);}
   else if(b.dataset.currency){
     currency=b.dataset.currency;localStorage.setItem('starmates.currency',currency);render();
   }else if(b.id==='clear-rate'){
@@ -455,6 +607,7 @@ document.addEventListener('toggle',e=>{
 },true);
 document.addEventListener('change',e=>{
   if(e.target.id==='price-filter'){priceFilter=e.target.value;priceQuery='';render();}
+  if(e.target.id==='tool-cat'){toolCat=e.target.value;render();}
   if(e.target.id==='range'||e.target===selectedDay||e.target===agentFilter)render();
   if(e.target.id==='price-model')formFields(e.target.value);
   if(e.target.id==='bill-date')$('#bill-value').value=data.billing.bills[e.target.value]??'';
@@ -462,6 +615,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='price-search'){priceQuery=e.target.value;$('#price-area').innerHTML=priceRows();syncClearBtn(e.target);}
+  if(e.target.id==='tool-search'){toolQuery=e.target.value;const area=$('#tools-area');if(area)area.innerHTML=toolCardsMarkup(mergedTools());syncClearBtn(e.target);}
   if(e.target.id==='search'){search=e.target.value;$('#table-area').innerHTML=modelTable(active,true);syncClearBtn(e.target);}});
 function syncClearBtn(input){
   const box=input.closest('.search-box');if(!box)return;
@@ -480,12 +634,13 @@ document.addEventListener('pointerover',e=>{if(e.target.hasAttribute?.('data-bin
 document.addEventListener('pointerout',e=>{const plot=e.target.closest?.('.plot');if(plot&&!plot.contains(e.relatedTarget))plot.querySelector('.tip').hidden=true;});
 document.addEventListener('keydown',e=>{
   if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')&&!$('dialog[open]')){
-    const input=$('#search')||$('#price-search');
+    const input=$('#search')||$('#price-search')||$('#tool-search');
     if(input){e.preventDefault();input.focus();input.select();}
   }
-  if(e.key==='Escape'&&e.target.matches?.('#search,#price-search')&&e.target.value){
+  if(e.key==='Escape'&&e.target.matches?.('#search,#price-search,#tool-search')&&e.target.value){
     e.preventDefault();
     if(e.target.id==='search'){search='';$('#table-area').innerHTML=modelTable(active,true);}
+    else if(e.target.id==='tool-search'){toolQuery='';const area=$('#tools-area');if(area)area.innerHTML=toolCardsMarkup(mergedTools());}
     else{priceQuery='';$('#price-area').innerHTML=priceRows();}
     e.target.value='';syncClearBtn(e.target);
   }
@@ -496,4 +651,4 @@ window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);document
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && today!==dateKey(new Date()))reload();
 });
-render();reload();setInterval(()=>{if(!document.hidden&&!$('dialog[open]')&&!document.querySelector('#search:focus,#price-search:focus'))reload();},60000);
+render();reload();loadTools(false);setInterval(()=>{if(!document.hidden&&!$('dialog[open]')&&!document.querySelector('#search:focus,#price-search:focus,#tool-search:focus'))reload();},60000);

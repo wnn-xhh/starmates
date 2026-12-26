@@ -1,14 +1,17 @@
+import {createAlbum} from './album.js';
 import {paginate} from './paging.js';
+import {moments,pairing,encounter} from './pairs.js';
+import {cast,handheld} from './duets.js';
 import {members,profiles,workstations,family,dayKey,leaderboard} from './members.js';
 import {short,escapeText as esc} from './charts.js';
 import {icon} from './icons.js';
-import {reactionPlayer} from './reactions.js';
+import {reactionPlayer,playPartner} from './reactions.js';
 import {showcaseData,createShowcaseStage,renderPropThumb,renderFinishThumb,workClipInfo} from './showcase.js';
 const $=s=>document.querySelector(s);
 const ids=Object.keys(members);
 const options=(items,selected)=>Object.entries(items).map(([v,k])=>`<option value="${v}" ${v===selected?'selected':''}>${k}</option>`).join('');
 const memberOptions=id=>options(Object.fromEntries(ids.map(k=>[k,members[k][0]])),id);
-const actions={start:'开工',busy:'多任务',join:'并肩工作',handoff:'交接文件',highfive:'击掌',wait:'等待',done:'收工',stop:'中断',error:'遇到错误',crown:'夺冠',sleep:'打盹'};
+const actions={start:'开工',busy:'多任务',join:'并肩工作',handoff:'交接文件',tea:'一起喝茶',snack:'分享点心',print:'核对打印稿',highfive:'击掌庆祝',wait:'等待',done:'收工',stop:'中断',error:'遇到错误',crown:'夺冠',sleep:'打盹'};
 const roles={work:'工作中',idle:'休息中',wait:'等待中',sleep:'打盹中'};
 const pauses={tea:'喝茶',read:'阅读',snack:'吃点心',stretch:'伸懒腰',recent:'新增用量',receive:'接手'};
 const metrics={tokens:'总用量',requests:'使用次数',cost:'费用估算',duration:'工作时长（估算）'};
@@ -73,12 +76,47 @@ function duration(ms){
   return sec<60?sec+' 秒':sec<3600?Math.floor(sec/60)+' 分钟':Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
 }
 const PACK_DOWNLOADS=[
-  {label:'角色包 A',size:'约 78 MiB',roles:'DeepSeek、GPT、Claude、Gemini、Qwen',gitee:'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-A.zip',github:'https://github.com/wnn-xhh/starmates/releases/download/v2.1.1/StarMates-Characters-2.1.1-A.zip'},
-  {label:'角色包 B',size:'约 87 MiB',roles:'Grok、Kimi、GLM、MiniMax、豆包、实习生',gitee:'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip',github:'https://github.com/wnn-xhh/starmates/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip'}
+  {id:'a',label:'角色包 A',size:'约 78 MiB',roleIds:['deepseek','gpt','claude','gemini','qwen'],roles:'DeepSeek、GPT、Claude、Gemini、Qwen'},
+  {id:'b',label:'角色包 B',size:'约 87 MiB',roleIds:['grok','kimi','glm','minimax','doubao','intern'],roles:'Grok、Kimi、GLM、MiniMax、豆包、实习生'}
 ];
+function mb(bytes){return (bytes/1048576).toFixed(1)+' MB';}
 function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
   let state,config,lastHome,desktop,installed={},stats={},online=false,packsVersion=1;
-  let packBusy=false,packMessage='',packError=false;
+  let timingDefaults,settingsRead=0,settingsVersion=0,saveQueue=Promise.resolve(),saveNote='调整后自动保存';
+  const pending=new Map();
+  function preferencesView(){
+    const view={...config};
+    for(const [key,edit] of pending)view[key]=edit[key];
+    return view;
+  }
+  function reportSave(message,failed=false){
+    saveNote=message;
+    for(const node of document.querySelectorAll('#editor-status,[data-save-note]')){
+      node.textContent=message;
+      node.classList.toggle('save-error',failed);
+    }
+    if(failed)toast(message);
+  }
+  function savePreferences(patch){
+    for(const key of Object.keys(patch))pending.set(key,patch);
+    reportSave('正在保存…');
+    update();
+    // Keep quick changes in order, even when a stream update arrives between two saves.
+    saveQueue=saveQueue.then(async()=>{
+      let failed=false;
+      try{
+        const saved=await post('settings',patch);
+        settingsVersion++;
+        for(const key of Object.keys(patch))config[key]=saved[key];
+      }catch{failed=true;}
+      for(const key of Object.keys(patch))if(pending.get(key)===patch)pending.delete(key);
+      if(failed)reportSave('本次修改未保存，请重试',true);
+      else if(!pending.size)reportSave('已保存');
+      update();
+    });
+    return saveQueue;
+  }
+  let packBusy=false,packMessage='',packError=false,packJob=null,lastJobKey='';
   let metric='tokens',period='today',start=dayKey(Date.now()),end=start,first='deepseek',second='claude';
   let previewEnd=0,previewTimer;
   let showcaseId='gpt',showcaseLevel=4,showcaseItem=0,showcaseMode='work',showcaseLine='';
@@ -106,33 +144,85 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
   function packPanel(compact=false){
     const ready=ids.filter(id=>(installed[id]||[]).length>0);
     const full=ready.length===ids.length;
-    if(compact&&full)return '';
-    return `<section class="panel pack-panel ${compact?'pack-compact':''}" data-pack-drop>
+    const job=packJob;
+    const active=!!job?.active;
+    const busy=packBusy||active;
+    if(compact&&full&&!active)return '';
+    const statusText=packBusy?packMessage:(!active&&(job?.message||packMessage))||'';
+    const statusKind=packBusy?'ok':(job?.stage==='error'||packError)?'err':job?.stage==='cancelled'?'muted':'ok';
+    const pct=active?(job.stage==='installing'?100:job.percent||0):0;
+    const stepText=active&&job.totalSteps>1?`第 ${job.step}/${job.totalSteps} 个 · `:'';
+    const sizeInfo=active&&job.stage==='downloading'?(job.total>0?`${pct}% · ${mb(job.received)} / ${mb(job.total)}`:job.received>0?mb(job.received):'连接中…'):active?'解压安装中…':'';
+    return `<section class="panel pack-panel ${compact?'pack-compact':''}" data-pack-drop data-pack-compact="${compact?'1':'0'}">
       <div class="pack-head">
         <div>
           <h2>${icon('magic')}角色素材包 <small class="muted-tag">${full?'已全部安装 11 / 11':`已安装 ${ready.length} / ${ids.length} 位`}</small></h2>
-          <p>下载 ZIP 后<strong>不用解压、也不用退出程序</strong>，直接选文件或拖到这里即可自动安装并立即生效。</p>
+          <p>点击即可在程序内<strong>自动下载并安装</strong>（优先国内高速源，失败自动切备用源），装完立绘和桌宠立即生效。</p>
         </div>
         <div class="pack-actions">
-          <input type="file" accept=".zip,application/zip" multiple hidden data-pack-input>
-          <button type="button" class="primary" data-pack-pick ${packBusy?'disabled':''}>${packBusy?'正在导入…':'选择角色包 ZIP'}</button>
+          ${active
+            ?`<button type="button" data-pack-cancel>取消下载</button>`
+            :`<button type="button" class="${full?'':'primary'}" data-pack-install="all" ${busy?'disabled':''}>${full?'重新安装全部':'一键下载并安装全部'}</button>`}
         </div>
       </div>
-      <div class="pack-dropzone ${packBusy?'busy':''}" data-pack-pick role="button" tabindex="0" aria-label="点击选择角色包 ZIP 或将 ZIP 拖到这里">
-        <strong>${packBusy?(esc(packMessage)||'正在解压并导入角色素材…'):'把角色包 ZIP 拖到这里，或点击选择文件（可同时选 A 包和 B 包）'}</strong>
-        <small>支持官方 A/B 包及自定义角色包，自动跳过演示视频，不会覆盖你的用量与设置。</small>
-      </div>
-      ${packMessage&&!packBusy?`<p class="pack-status ${packError?'err':'ok'}" role="status">${esc(packMessage)}</p>`:''}
+      ${active?`<div class="pack-progress" role="status" aria-live="polite">
+        <div class="pack-progress-meta"><strong>${esc(job.message)}</strong><span>${stepText}${sizeInfo}</span></div>
+        <div class="pack-bar ${job.stage==='installing'||!job.total?'indeterminate':''}"><i style="width:${pct}%"></i></div>
+      </div>`:''}
+      ${statusText&&!active?`<p class="pack-status ${statusKind}" role="status">${esc(statusText)}</p>`:''}
+      <div class="pack-links">${PACK_DOWNLOADS.map(p=>{
+        const doneCount=p.roleIds.filter(id=>(installed[id]||[]).length>0).length;
+        const done=doneCount===p.roleIds.length;
+        const current=active&&job.currentId===p.id;
+        return `<div class="pack-dl ${done?'installed':''}">
+          <div class="pack-dl-info">
+            <strong>${p.label} <span>${p.size}</span>${done?'<em class="pack-badge">已安装</em>':doneCount?`<em class="pack-badge part">${doneCount}/${p.roleIds.length}</em>`:''}</strong>
+            <small>${p.roles}</small>
+          </div>
+          <button type="button" class="${done?'':'primary'}" data-pack-install="${p.id}" ${busy?'disabled':''}>${current?'安装中…':done?'重新安装':'下载并安装'}</button>
+        </div>`;
+      }).join('')}</div>
       <div class="pack-roster">${order.map(id=>{
         const ok=(installed[id]||[]).length>0;
         return `<span class="pack-chip ${ok?'on':''}" style="--role:${members[id][1]}"><i></i>${members[id][0]}</span>`;
       }).join('')}</div>
-      <div class="pack-links">${PACK_DOWNLOADS.map(p=>`<div class="pack-dl">
-        <strong>${p.label} <span>${p.size}</span></strong>
-        <small>${p.roles}</small>
-        <span><a target="_blank" rel="noopener noreferrer" href="${p.gitee}">Gitee 下载 ↗</a><a target="_blank" rel="noopener noreferrer" href="${p.github}">GitHub 备用 ↗</a></span>
-      </div>`).join('')}</div>
+      <details class="pack-local">
+        <summary>已有本地 ZIP 文件或自定义角色包？点这里手动导入（也支持直接拖进卡片）</summary>
+        <input type="file" accept=".zip,application/zip" multiple hidden data-pack-input>
+        <div class="pack-dropzone ${packBusy?'busy':''}" data-pack-pick role="button" tabindex="0" aria-label="点击选择本地角色包 ZIP 或将 ZIP 拖到这里">
+          <strong>${packBusy?(esc(packMessage)||'正在解压并导入角色素材…'):'把本地角色包 ZIP 拖到这里，或点击选择文件（可多选）'}</strong>
+          <small>不用解压，自动跳过演示视频，不会覆盖你的用量与设置。</small>
+        </div>
+      </details>
     </section>`;
+  }
+  function refreshPackPanel(){
+    const el=document.querySelector('.pack-panel');
+    if(!el)return;
+    const open=el.querySelector('.pack-local')?.open;
+    const compact=el.dataset.packCompact==='1';
+    const html=packPanel(compact);
+    if(!html){el.remove();return;}
+    const wrap=document.createElement('div');
+    wrap.innerHTML=html;
+    const next=wrap.firstElementChild;
+    if(open&&next.querySelector('.pack-local'))next.querySelector('.pack-local').open=true;
+    el.replaceWith(next);
+  }
+  async function startPackInstall(pack){
+    if(packBusy||packJob?.active)return;
+    packMessage='';packError=false;
+    try{
+      const data=await post('packs/install',{pack});
+      if(data.job){packJob=data.job;refreshPackPanel();}
+    }catch{
+      packError=true;
+      packMessage='无法启动下载任务，请稍后重试。';
+      refreshPackPanel();
+    }
+  }
+  async function cancelPackInstall(){
+    try{await post('packs/cancel',{});}catch{}
   }
   async function importPackFiles(fileList){
     const files=[...(fileList||[])].filter(Boolean);
@@ -186,10 +276,12 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
       render();
     }
   }
+  const album=createAlbum({art,render,route,toast,recording:()=>config?.recordBonds!==false});
   function crew(){
+    if(album.opened)return '<div class="crew-head"><strong>伙伴关系簿</strong><button data-crew-back>‹ 返回成员图鉴</button></div>'+album.display();
     const page=paginate('crew',order,[],12);
     const totals=leaderboard(records(),config?.mapping,0,Infinity).list;
-    return `<div class="crew-head"><strong>${ids.length-1} 位 AI 伙伴 <span>和 1 位实习生</span></strong>${toggle()}</div>
+    return `<div class="crew-head"><strong>${ids.length-1} 位 AI 伙伴 <span>和 1 位实习生</span></strong><div class="ab-row"><button class="primary" data-bonds>♡ 伙伴关系簿</button>${toggle()}</div></div>
       ${packPanel(true)}
       <div class="roster ${small?'chibi':''}">${page.rows.map(id=>{
         const tokens=totals.find(r=>r.id===id)?.tokens||0;
@@ -226,6 +318,7 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
         <q>${quote}</q>
         <h3>${icon('team')}角色设定</h3>
         <p>${p.story}</p><p>${p.habit}</p>
+        <button data-bonds="${id}">♡ 查看她的 10 位搭档</button>
         <div class="workstation">
           <span aria-hidden="true" style="background-position:${100*x/1024}% ${100*y/768}%"></span>
           <div><b>${station.name}</b><p>${station.gear}</p></div>
@@ -381,16 +474,11 @@ const homePlayer=reactionPlayer($('#welcome'));
       <small>${pauses[p.action]||actions[p.action]||roles[p.status]}</small></div>`).join(''):
       `<p>${petStatus()}${config.enabled&&state?.desktopVisible===false?'，可按 Ctrl + Alt + H 恢复或退出全屏。':''}</p>`;
     if(cast!==lastCast){editor.querySelector('.cast').innerHTML=cast;lastCast=cast;}
-    editor.querySelector('[data-second]').hidden=config.idlePetCount<2;
-    for(const key of ['idleFirst','idleSecond']){
-      const other=config[key==='idleFirst'?'idleSecond':'idleFirst'];
-      for(const o of editor.querySelector(`[data-pref="${key}"]`).options)o.disabled=config.idlePetCount===2&&!!other&&other===o.value;
-    }
   }
+  const chooseIdle=(key,label)=>`<label ${key==='idleSecond'?'data-second':''}>${label}
+    <select data-pref="${key}"><option value="">随机轮换</option>${memberOptions(config[key])}</select></label>`;
   function openEditor(){
     if(!config)return;
-    const choose=(key,label)=>`<label ${key==='idleSecond'?'data-second':''}>${label}
-      <select data-pref="${key}"><option value="">随机轮换</option>${memberOptions(config[key])}</select></label>`;
     const toggle=(key,text)=>`<label class="switchline">${text}<input type="checkbox" data-pref="${key}"></label>`;
     lastCast='';
     editor.innerHTML=`<div class="line"><h2>${icon('paw')}桌面上的伙伴</h2>
@@ -399,7 +487,7 @@ const homePlayer=reactionPlayer($('#welcome'));
       <div class="edit-toggles">${toggle('enabled','显示桌宠')}${toggle('dialogue','台词气泡')}${toggle('paused','暂停动画')}</div>
       <section class="dm-settings">
         <label>空闲时显示<select data-pref="idlePetCount"><option value="1">1 位</option><option value="2">2 位</option></select></label>
-        ${choose('idleFirst','第一位伙伴')}${choose('idleSecond','第二位伙伴')}
+        ${chooseIdle('idleFirst','第一位伙伴')}${chooseIdle('idleSecond','第二位伙伴')}
         <p>开工时自动切换到正在工作的伙伴，休息时按这里的安排出场。</p>
         <label>活动范围<select data-pref="area">${options({taskbar:'任务栏',fixed:'固定位置',free:'桌面活动'},config.area)}</select></label>
         <label>角色大小<input type="range" min="50" max="150" step="5" data-pref="size"><output></output></label>
@@ -458,17 +546,17 @@ const homePlayer=reactionPlayer($('#welcome'));
     const activeTier=sc.tiers[showcaseLevel-1];
     const currentLine=showcaseLine||(showcaseMode==='finish'?sc.finish.line:activeTier.line);
     const clips=[1,2,3,4].map(lv=>({lv,...workClipInfo(id,lv)}));
+    const roleOptions=order.map(rid=>`<option value="${rid}" ${rid===id?'selected':''}>${members[rid][0]} · ${workstations[rid].name}</option>`).join('');
     return `<div class="sc-wrap" style="--role:${color}">
-      <div class="sc-roster" role="tablist" aria-label="选择伙伴">${order.map(rid=>`
-        <button type="button" role="tab" aria-selected="${rid===id}" class="sc-tab ${rid===id?'on':''}" style="--role:${members[rid][1]}" data-sc-role="${rid}">
-          <i></i><span>${members[rid][0]}</span>
-        </button>`).join('')}
-      </div>
       <div class="sc-main">
         <section class="panel sc-stage-card">
           <div class="sc-stage-head">
-            <div>
-              <h2>${name} <span>· ${st.name}</span></h2>
+            <div class="sc-stage-id">
+              <div class="sc-switcher" aria-label="切换伙伴">
+                <button type="button" class="sc-step" data-sc-step="-1" title="上一位伙伴" aria-label="上一位伙伴">${icon('right')}</button>
+                <label class="sc-select-wrap"><i></i><select id="sc-role-select" aria-label="选择伙伴">${roleOptions}</select>${icon('chevron')}</label>
+                <button type="button" class="sc-step" data-sc-step="1" title="下一位伙伴" aria-label="下一位伙伴">${icon('right')}</button>
+              </div>
               <small>${showcaseMode==='finish'?`收工动画：${sc.finish.title}`:`${activeTier.title} · 生活用品：${sc.items[showcaseItem]}`}</small>
             </div>
             <button type="button" class="sc-profile-link" data-member="${id}">${icon('book')}角色档案</button>
@@ -534,6 +622,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     </div>`;
   }
   function afterRender(page){
+    if(page==='settings'&&config)refreshPreferences();
     if(page!=='showcase'){
       showcaseStage.stop();
       return;
@@ -565,6 +654,36 @@ const homePlayer=reactionPlayer($('#welcome'));
       <button data-perform aria-label="与 ${members[first][0]} 互动">${art(first,true)}<canvas role="img"></canvas></button></div>`;
   }
   const stagePlayer=reactionPlayer($('#content'));
+  // The same clock drives both characters. Keep the existing stage available if
+  // an atlas fails to load, and never restart the sequence on a live refresh.
+  document.addEventListener('load',event=>{
+    const sheet=event.target;
+    if(sheet.matches?.('.visit .partner img[data-role]'))return playPartner(sheet,state?.meeting);
+    if(!sheet.matches?.('.duet-sheet img'))return;
+    const host=sheet.closest('[data-visit]'),m=state?.meeting;
+    if(!m?.duet||host?.dataset.visit!==String(m.start))return;
+    const {times,reverse,until=5720}=m.duet;
+    const rows=Math.ceil(times.length/4);
+    if(sheet.naturalWidth!==1664||sheet.naturalHeight!==240*rows)return;
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let last=-1;
+    function tick(){
+      if(!host.isConnected)return;
+      const age=Date.now()-m.start;
+      const active=age>=times[0]&&age<until;
+      host.classList.toggle('contact',active);
+      if(active){
+        const at=reduced?3650:reverse?7600-age:age;
+        const n=times.findLastIndex(t=>t<=at);
+        if(n!==last){
+          sheet.style.transform='translate('+(-25*(n%4))+'%,'+(-100*Math.floor(n/4)/rows)+'%)';
+          last=n;
+        }
+      }
+      if(age<until)setTimeout(tick,active?32:Math.max(1,times[0]-age));
+    }
+    tick();
+  },true);
   function switches(){
     return `<section class="panel options" id="office-form">${[
       ['enabled','桌面显示伙伴','让正在工作的伙伴出现在桌面上'],
@@ -575,15 +694,53 @@ const homePlayer=reactionPlayer($('#welcome'));
     ${route()==='office'?more('settings','更多桌宠设置'):''}</section>`;
   }
   function stage(){
+    const {meeting:m,settings:s}=state;
+    if(m){
+      const index=['tea','handoff','snack','join','print','highfive'].indexOf(m.kind);
+      const fixed=s.area==='fixed';
+      const illustrated=m.duet&&!fixed;
+      const key=m.duet?.pair?"pair-"+String(m.duet.pair).padStart(2,"0"):m.kind;
+      const sheet=illustrated
+        ?`<div class="duet-sheet ${m.from===m.duet.left?'':'flipped'}" aria-hidden="true"><img src="duet-${key}.png" alt=""></div>`:'';
+      const item=handheld(m.kind,m.from);
+      const prop=m.personal||fixed?'':s.facilities&&(index===3||index===5)
+        ?`<i class="shared-prop" style="background-position:${index%3*50}% ${index<3?0:100}%"></i>`
+        :item<0?'<i class="pocket-prop">✨</i>'
+        :`<i class="handheld" aria-hidden="true" style="background-position:${item%4*100/3}% ${Math.floor(item/4)*100/3}%"></i>`;
+      const actors=[...state.pets].sort((a,b)=>Number(b.id===m.from)-Number(a.id===m.from)).map(p=>{
+        const who=p.id===m.from?0:1;
+        const line=s.dialogue&&s.mode!=='quiet'?m.lines[who]:'';
+        return `<figure class="actor partner"><q>${esc(line)}</q>${memberButton(p.id,art(p.id,true))}<figcaption>${p.name}</figcaption></figure>`;
+      });
+      return `<div class="stage-note"><span>场景预演中 · 不计入统计</span><span>${m.pairId?esc(pairing(m.from,m.to).name)+" · "+moments[m.scene]:actions[m.kind]}</span></div>
+        <div class="actors visit ${fixed?'in-place':''}" data-kind="${m.kind}" data-visit="${m.start}">${actors.join('')}${sheet}${illustrated?'':prop}</div>`;
+    }
     return `<div class="stage-note"><span>${live()}</span><span>${desktop?'桌面版':'浏览器预览'}</span></div><div class="actors">
       ${(state?.pets||[]).map(p=>`<figure class="actor ${p.status} ${p.action}">${p.line?`<q>${esc(p.line)}</q>`:''}
       ${p.id===state.crown?'<b class="award-star">♛</b>':''}${memberButton(p.id,art(p.id,true))}
       <figcaption>${p.name} · ${actions[p.action]||pauses[p.action]||roles[p.status]}${p.count?' · '+workload(p):''}</figcaption></figure>`).join('')}</div>`;
   }
+  function partnerScene(){
+    const p=pairing(first,second);
+    if(!p)return '';
+    const button=(key,label)=>`<button type="button" data-demo="${key}" aria-pressed="${!!state?.meeting&&state.meeting.from===first&&state.meeting.to===second&&state.demo===key}">${label}</button>`;
+    const bookOpen=$('.duo-book')?.open;
+    const script=Object.entries(moments).map(([scene,label])=>{
+      const {lines}=encounter(scene,first,second);
+      return '<div><strong>'+label+'</strong><p><b>'+members[first][0]+'</b>'+esc(lines[0])+'</p>'+
+        '<p><b>'+members[second][0]+'</b>'+esc(lines[1])+'</p></div>';
+    }).join('');
+    return `<section class="duo-script" aria-label="搭档互动">
+      <div class="duo-heading"><div><span>双人小剧场</span><h3>${esc(p.name)}</h3></div>
+      <button data-swap-pair type="button" aria-label="交换主角和搭档">⇄ 换她先说</button></div>
+      <div class="duo-order"><b>${members[first][0]}</b> 先开口 · <b>${members[second][0]}</b> 接话</div>
+      <div class="duo-acts">${Object.entries(moments).map(([key,label])=>button(key,label)).join('')}</div>
+      <details class="duo-book" ${bookOpen?'open':''}><summary>翻看台词 · ${esc(p.name)}</summary>${script}</details>
+    </section>`;
+  }
   function settings(){
     const s=config;
     if(!s)return '<p class="loading">读取工位设置中…</p>';
-    const checks={pass:'点击穿过桌宠',fullScreen:'全屏时隐藏'};
     const select=(key,label,values)=>`<label>${label}<select data-pref="${key}">${options(values,String(s[key]))}</select></label>`;
     const range=(key,label,min,max,step)=>`<label>${label}<input type="range" data-pref="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}"><output>${s[key]}%</output></label>`;
     if(route()==='office'){
@@ -593,22 +750,101 @@ const homePlayer=reactionPlayer($('#welcome'));
         ${state?.demo?'<button data-demo="reset">结束预演</button>':`<button class="primary" data-perform>${icon('magic')}随机互动</button>`}</div>
         </section>${switches()}</div>
         <section class="panel scenario"><div class="sim-title"><h2>桌面场景预演</h2><button data-demo="reset">恢复实时</button></div>
+        <div class="duet-picks">${Object.entries(cast).map(([kind,[a,b]])=>`<button data-duet="${kind}"><strong>${actions[kind]}</strong><span>${members[a][0]} × ${members[b][0]}</span></button>`).join('')}</div>
         <div class="pair">搭档<select id="second" aria-label="搭档">${memberOptions(second)}</select></div>
-        <div class="scenes">${Object.entries(actions).map(([key,text])=>`<button data-demo="${key}">${text}</button>`).join('')}</div>
-        <p>每次表演 9 秒，不影响排行、费用和工作时长。</p></section>`;
+        ${partnerScene()}
+        <div class="scenes">${Object.entries(actions).filter(([k])=>!Object.hasOwn(moments,k)).map(([key,text])=>`<button data-demo="${key}">${text}</button>`).join('')}</div>
+        <p>每次预演 9 秒，不影响统计。拖动伙伴可单独调整工位，固定位置或空间不足时会原地互动。</p></section>`;
     }
-    return `<div class="workgrid settings-grid">${switches()}
-      <section class="panel dm-settings"><h2>桌宠设置</h2>
-      <div class="checks">${Object.entries(checks).map(([key,label])=>`<label><input type="checkbox" data-pref="${key}" ${s[key]?'checked':''}>${label}</label>`).join('')}</div>
-      ${select('area','活动范围',{taskbar:'任务栏',fixed:'固定位置',free:'桌面活动'})}
-      ${select('mode','性格表现',{quiet:'安静',normal:'标准',playful:'活泼'})}
-      ${select('maxVisiblePets','最多同时显示',{2:'2 位',3:'3 位',4:'4 位',5:'5 位',6:'6 位'})}
-      ${select('idlePetCount','空闲时显示',{1:'1 位',2:'2 位'})}
-      ${range('size','角色大小',50,150,5)}${range('opacity','不透明度',40,100,5)}
-      <details class="timing"><summary>调整等待和交接时间</summary>
-      ${[['idleToWaitSec','停下多久开始等待',5,120],['waitToIdleSec','等待多久开始休息',5,300],['handoffWindowSec','多久内算交接',0,60],['minStaySec','出场至少停留',0,60],['doneToLeaveSec','收工后停留',0,120]].map(([key,label,min,max])=>`<label>${label}<input type="number" min="${min}" max="${max}" data-pref="${key}" value="${s[key]}">秒</label>`).join('')}</details>
-      <p>${desktop?'按 Ctrl + Alt + H 可以隐藏或显示桌宠。打开「点击穿过桌宠」后，鼠标可以直接操作下方的窗口。':'这里可以预演动作。打开 Windows 桌面版，就能让伙伴出现在桌面上。'}</p>
-      </section></div>${packPanel(false)}`;
+    const toggle=(key,label,help='')=>`<label class="switchline"><span>${label}${help?`<small>${help}</small>`:''}</span>
+      <input type="checkbox" data-pref="${key}" ${s[key]?'checked':''}></label>`;
+    return `<div id="office-form" class="pref-grid">
+      <div class="pref-stack">
+        <section class="panel pref-preview">
+          <div class="pref-sky">
+            <span>${icon('sunshine')}休息时的模样</span><div class="pref-cast"></div>
+          </div>
+          <div class="pref-body">
+            <div class="line"><h2>${icon('paw')}桌面伙伴</h2><small role="status" data-save-note>${saveNote}</small></div>
+            ${toggle('enabled','显示桌宠')}
+            ${range('size','角色大小',50,150,5)}${range('opacity','不透明度',40,100,5)}
+            ${select('area','活动范围',{taskbar:'沿任务栏走动',fixed:'固定位置',free:'自由走动'})}
+            ${select('maxVisiblePets','最多同时显示',{2:'2 位',3:'3 位',4:'4 位',5:'5 位',6:'6 位'})}
+            <p data-desk-state></p>
+          </div>
+        </section>
+        <section class="panel pref-body">
+          <h2>${icon('team')}空闲时谁陪我</h2>
+          ${select('idlePetCount','出场人数',{1:'1 位',2:'2 位'})}
+          ${chooseIdle('idleFirst','第一位伙伴')}${chooseIdle('idleSecond','第二位伙伴')}
+          <p>有任务时，正在工作的伙伴会自动上桌。</p>
+        </section>
+      </div>
+      <div class="pref-stack">
+        <section class="panel pref-body">
+          <div class="line"><h2>${icon('heart')}伙伴互动</h2>${more('office','去小剧场试试')}</div>
+          ${select('mode','性格表现',{normal:'标准',playful:'活泼',quiet:'安静'})}
+          ${select('visits','自动串门',{playful:'活泼 · 1～3 分钟',normal:'自然 · 5～10 分钟',quiet:'原地 · 15～30 分钟',off:'关闭自动互动'})}
+          <p data-visit-note></p>
+          ${toggle('facilities','互动时摆出公共设施','茶桌、打印机等只在互动时出现')}
+          ${toggle('dialogue','台词气泡')}
+          ${toggle('crowns','给今日第一名戴上皇冠')}
+          ${toggle('recordBonds','记录伙伴关系','关闭后暂停累计好感和互动，保留已解锁的故事与纪念章')}
+        </section>
+        <section class="panel pref-body">
+          <h2>${icon('monitor')}工作时少打扰</h2>
+          ${toggle('fullScreen','全屏时隐藏')}
+          ${toggle('pass','鼠标穿透','点击直接落在下方窗口，桌宠无法点击或拖动')}
+          ${toggle('paused','暂停动画','伙伴留在原地，工作记录照常更新')}
+          ${toggle('powerSave','省电模式','减少画面刷新次数，不改变动作时长和串门频率')}
+        </section>
+      </div>
+    </div>
+    <details class="panel pref-timing">
+      <summary>${icon('clock')}等待与交接时间 ${icon('chevron')}</summary>
+      <div>${[['idleToWaitSec','停下多久开始等待',5,120],['waitToIdleSec','等待多久开始休息',5,300],['handoffWindowSec','多久内算交接',0,60],['minStaySec','出场至少停留',0,60],['doneToLeaveSec','收工后停留',0,120]].map(([key,label,min,max])=>`<label>${label}<input required type="number" min="${min}" max="${max}" data-pref="${key}" value="${s[key]}">秒</label>`).join('')}
+      <button type="button" data-reset-time>${icon('refresh')}恢复默认时间</button></div>
+    </details>${packPanel(false)}`;
+  }
+  function refreshPreferences(){
+    const s=preferencesView();
+    const notice=$('[data-bond-notice]');
+    if(notice)notice.hidden=s.recordBonds;
+    for(const el of document.querySelectorAll('[data-pref]')){
+      const key=el.dataset.pref;
+      if(el===document.activeElement&&el.dataset.editing)continue;
+      if(el.type==='checkbox')el.checked=s[key];
+      else if(String(s[key])!==el.value)el.value=s[key];
+      if(el.type==='range')el.nextElementSibling.textContent=s[key]+'%';
+      if(key==='idleFirst'||key==='idleSecond'){
+        const other=s[key==='idleFirst'?'idleSecond':'idleFirst'];
+        for(const o of el.options)o.disabled=s.idlePetCount===2&&!!other&&other===o.value;
+      }
+    }
+    for(const row of document.querySelectorAll('[data-second]'))row.hidden=s.idlePetCount<2;
+    const scene=$('.pref-cast');
+    if(!scene)return;
+    const fixed=[s.idleFirst,s.idleSecond].slice(0,s.idlePetCount);
+    const pool=[...new Set([...(state?.pets||[]).filter(p=>!p.count).map(p=>p.id),...order])].filter(id=>!fixed.includes(id));
+    const cast=fixed.map(id=>id||pool.shift());
+    const key=cast.join('/')+':'+packsVersion;
+    if(scene.dataset.cast!==key){
+      scene.innerHTML=cast.map(id=>`<figure>${art(id,true)}<figcaption>${members[id][0]}</figcaption></figure>`).join('');
+      scene.dataset.cast=key;
+    }
+    scene.style.setProperty('--pet-size',s.size/100);
+    scene.style.opacity=s.opacity/100;
+    $('[data-desk-state]').textContent=!desktop?'网页仅预览，桌宠在 Windows 桌面版显示。':
+      petStatus()+' · '+(s.enabled?'按 Ctrl + Alt + H 临时隐藏或显示':'打开「显示桌宠」让伙伴回到桌面');
+    const quiet=s.mode==='quiet',fixedSeats=s.area==='fixed'||s.visits==='quiet';
+    const note=$('[data-visit-note]');
+    note.textContent=quiet?'安静模式会暂停自动互动和台词，切回标准或活泼即可恢复。':
+      s.visits==='off'?'自动互动已关闭，仍可在小剧场预演。':
+      fixedSeats?'伙伴会留在原位互动，不摆出公共设施。':'串门时会自动靠拢，空间不足时留在原位。';
+    for(const key of ['visits','facilities','dialogue']){
+      const el=$('#office-form [data-pref="'+key+'"]');
+      el.disabled=quiet||key==='facilities'&&(s.visits==='off'||fixedSeats);
+    }
   }
   function update(){
     shell();
@@ -622,20 +858,23 @@ const homePlayer=reactionPlayer($('#welcome'));
       }
     }
     if(!config)return;
-    for(const el of document.querySelectorAll('[data-pref]')){
-      if(el===document.activeElement)continue;
-      const v=config[el.dataset.pref];
-      if(el.type==='checkbox')el.checked=v;
-      else{el.value=v;if(el.type==='range')el.nextElementSibling.textContent=v+'%';}
-    }
+    refreshPreferences();
     for(const el of document.querySelectorAll('[data-demo]'))el.setAttribute('aria-pressed',String(el.dataset.demo===state?.demo));
+    for(const el of document.querySelectorAll('.duo-acts [data-demo]'))el.setAttribute('aria-pressed',String(state?.demo===el.dataset.demo&&state?.meeting?.from===first&&state?.meeting?.to===second));
+    for(const el of document.querySelectorAll('[data-duet]'))el.setAttribute('aria-pressed',String(!!state?.meeting?.duet&&el.dataset.duet===state.demo));
   }
   async function sync(){
+    const read=++settingsRead,version=settingsVersion;
     try{
       const res=await fetch('/api/pet/settings');
+      if(!res.ok)throw Error();
       const data=await res.json();
-      ({settings:config,stats,desktop,installed}=data);
+      if(read!==settingsRead)return;
+      // Preserve newer tray and editor changes when a slower metadata read finishes.
+      if(config&&version!==settingsVersion)data.settings={...data.settings,...config};
+      ({settings:config,timingDefaults,stats,desktop,installed}=data);
       if(data.packsVersion)packsVersion=data.packsVersion;
+      if('packJob' in data)packJob=data.packJob;
       render();
     }catch{$('#status').textContent='读取桌宠设置失败，请刷新重试。';}
   }
@@ -644,14 +883,35 @@ const homePlayer=reactionPlayer($('#welcome'));
     const data=JSON.parse(e.data);
     const changed=JSON.stringify(state?.today)!==JSON.stringify(data.today);
     const packChanged=data.packsVersion&&data.packsVersion!==packsVersion;
+    const prevJob=packJob;
+    if('packJob' in data)packJob=data.packJob;
+    const jobKey=JSON.stringify(packJob);
     state=data;online=true;desktop=data.desktop;
-    if(config)Object.assign(config,data.settings);
+    if(config){
+      if(Object.keys(data.settings).some(k=>config[k]!==data.settings[k]))settingsVersion++;
+      Object.assign(config,data.settings);
+    }
     if(packChanged){packsVersion=data.packsVersion;lastDecor='';lastHome='';lastStage='';sync();}
+    if(jobKey!==lastJobKey){
+      lastJobKey=jobKey;
+      if(prevJob?.active&&packJob&&!packJob.active){
+        if(packJob.stage==='done')toast(`角色包安装完成，立绘和桌宠已自动更新！`);
+        else if(packJob.stage==='error')toast(packJob.message||'角色包下载失败');
+      }
+      refreshPackPanel();
+    }
     update();
     if(changed&&route()==='ranking'&&!document.hidden)reload();
   };
   stream.onerror=()=>{online=false;update();};
-  document.addEventListener('input',e=>{if(e.target.matches('[data-pref][type=range]'))e.target.nextElementSibling.textContent=e.target.value+'%';});
+  document.addEventListener('input',e=>{
+    const el=e.target;
+    if(el.matches('[data-pref]:is([type=number],[type=range])'))el.dataset.editing='1';
+    if(!el.matches('[data-pref][type=range]'))return;
+    el.nextElementSibling.textContent=el.value+'%';
+    const scene=$('.pref-cast');
+    if(scene)scene.style.setProperty(el.dataset.pref==='size'?'--pet-size':'opacity',el.value/100);
+  });
   document.addEventListener('change',async e=>{
     const el=e.target;
     if(el.matches('[data-pack-input]')){
@@ -661,18 +921,23 @@ const homePlayer=reactionPlayer($('#welcome'));
       return;
     }
     if(el.dataset.pref){
+      delete el.dataset.editing;
       const key=el.dataset.pref;
-      const status=$('#editor-status');
+      if(el.type==='number'&&!el.validity.valid){
+        reportSave(`请输入 ${el.min}～${el.max} 之间的整数秒`,true);
+        el.value=preferencesView()[key];
+        return;
+      }
       const value=el.type==='checkbox'?el.checked:typeof config[key]==='number'?Number(el.value):el.value;
       const patch={[key]:value};
       if(key==='idlePetCount'&&value===1)patch.idleSecond='';
-      if(status)status.textContent='正在保存…';
-      try{
-        config=await post('settings',patch);
-        if(status)status.textContent='已保存 · 对所有桌宠生效';
-      }
-      catch{(status||$('#status')).textContent='保存失败，请重试。';el.blur();await sync();}
-      update();
+      await savePreferences(patch);
+      return;
+    }
+    if(el.id==='sc-role-select'){
+      showcaseId=el.value;
+      showcaseMode='work';showcaseItem=0;showcaseLine='';
+      render();
       return;
     }
     if(el.id==='first')first=el.value;
@@ -712,8 +977,11 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
   });
   document.addEventListener('click',async e=>{
+    const installBtn=e.target.closest('[data-pack-install]');
+    if(installBtn){startPackInstall(installBtn.dataset.packInstall);return;}
+    if(e.target.closest('[data-pack-cancel]')){cancelPackInstall();return;}
     const pick=e.target.closest('[data-pack-pick]');
-    if(pick&&!packBusy){
+    if(pick&&!packBusy&&!packJob?.active){
       pick.closest('[data-pack-drop]')?.querySelector('[data-pack-input]')?.click();
       return;
     }
@@ -723,6 +991,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     const btn=e.target.closest('button');
     if(!btn)return;
+    if(btn.hasAttribute('data-reset-time')&&timingDefaults)return savePreferences(timingDefaults);
     if(btn.hasAttribute('data-editor'))return openEditor();
     if(btn.hasAttribute('data-hello'))return homePlayer.play(lead(),config?.dialogue!==false,!config?.paused);
     if(btn.hasAttribute('data-perform'))return stagePlayer.play(first,config?.dialogue!==false,!config?.paused);
@@ -734,6 +1003,13 @@ const homePlayer=reactionPlayer($('#welcome'));
       showcaseLevel=4;showcaseMode='work';showcaseLine='';
       dialog.close();
       location.hash='showcase';
+      render();
+      return;
+    }
+    if(btn.dataset.scStep){
+      const idx=order.indexOf(showcaseId);
+      showcaseId=order[(idx+Number(btn.dataset.scStep)+order.length)%order.length];
+      showcaseMode='work';showcaseItem=0;showcaseLine='';
       render();
       return;
     }
@@ -797,8 +1073,17 @@ const homePlayer=reactionPlayer($('#welcome'));
       }catch{toast('设置没能保存，请重试');}
       return;
     }
-    if(btn.dataset.demo)try{
-      const scene=btn.dataset.demo;
+    let scene=btn.dataset.duet||btn.dataset.demo;
+    if(btn.hasAttribute('data-swap-pair')){
+      if(state?.meeting?.from===first&&state.meeting.to===second&&Object.hasOwn(moments,state.demo))scene=state.demo;
+      [first,second]=[second,first];render();
+    }
+    if(scene)try{
+      if(btn.dataset.duet){
+        [first,second]=cast[scene];
+        $('#first').value=first;
+        $('#second').value=second;
+      }
       await post('preview',{scene,id:first,peer:second});
       clearInterval(previewTimer);
       if(scene==='reset'){
@@ -806,7 +1091,7 @@ const homePlayer=reactionPlayer($('#welcome'));
         toast('已恢复实时伴工状态');
       }else{
         previewEnd=Date.now()+9000;
-        toast(`正在预演：${actions[scene]||scene}（9 秒后自动恢复）`);
+        toast(`正在预演：${moments[scene]||actions[scene]||scene}（9 秒后自动恢复）`);
         previewTimer=setInterval(()=>{
           if(!state?.demo||Date.now()>=previewEnd){clearInterval(previewTimer);return;}
           const note=$('#stage .stage-note span:first-child');

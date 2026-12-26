@@ -1,6 +1,10 @@
+import {encounter} from './public/pairs.js';
+import {Bonds} from './bonds.mjs';
 import {members,family,dayKey} from './public/members.js';
+import {duetFor,dialogue,performanceFor} from './public/duets.js';
 
 export const defaults={enabled:true,dialogue:true,crowns:true,pass:false,fullScreen:true,paused:false,
+  facilities:true,visits:'normal',powerSave:false,recordBonds:true,
   mode:'normal',area:'taskbar',size:100,opacity:100,maxVisiblePets:4,idlePetCount:1,idleFirst:'',idleSecond:'',
   idleToWaitSec:15,waitToIdleSec:25,handoffWindowSec:30,doneToLeaveSec:45,minStaySec:20,mapping:{}};
 export function preferences(change){
@@ -24,6 +28,8 @@ export function preferences(change){
       if(typeof value!=='string'||(value!==''&&!Object.hasOwn(members,value)))throw Error('idle member');
     }else if(key in limits){
       if(!Number.isInteger(value)||value<limits[key][0]||value>limits[key][1])throw Error('range');
+    }else if(key==='visits'){
+      if(!['playful','normal','quiet','off'].includes(value))throw Error('visits');
     }else if(key==='mode'||key==='area'){
       if(!(key==='mode'?['quiet','normal','playful']:['fixed','taskbar','free']).includes(value))throw Error('option');
     }else if(typeof value!=='boolean')throw Error('boolean');
@@ -60,8 +66,27 @@ const breaks={
   grok:['stretch','今天谁加班？'],doubao:['snack','给你也留了一份。'],
   glm:['read','这页还没读完。'],minimax:['read','让我看看下一场的剧本。']
 };
+// A visit has one clock for both performers. It never owns a task or a desk.
+const conversations={
+  tea:['茶刚泡好，要来一杯吗？','好呀，陪你歇一会儿。'],
+  handoff:['这份整理好了，交给你啦！','接稳了，下一步我来。'],
+  snack:['最后一块饼干，分你一半。','那我把巧克力也分给你！'],
+  join:['这里有个想法，一起看看？','我来补上这一笔！'],
+  print:['这页刚印好，帮我看看？','对过啦，一页都没少。'],
+  highfive:['这一轮，配合得不错吧？','默契满分，击个掌！']
+};
+const relationship={join:'join',chat:'chat',help:'help',handoff:'handoff',farewell:'farewell',highfive:'celebrate',celebrate:'celebrate'};
+function visit(request,from,to,now,level=1){
+  const pair=encounter(relationship[request],from,to,level);
+  const kind=pair?.kind||request;
+  const duet=!pair?.personal&&request!=='help'&&duetFor(kind,from,to);
+  const lines=pair?.lines||dialogue(kind,from,to,conversations[kind]);
+  const beats=pair?.beats||[performanceFor(kind,from,true),performanceFor(kind,to,false)];
+  return {kind,from,to,start:now,end:now+7600,lines,beats,...pair,...(duet?{duet}:{})};
+}
 export class Office {
-  constructor(settings={},stats={},random=Math.random){
+  constructor(settings={},stats={},random=Math.random,savedBonds={}){
+    this.bonds=new Bonds(savedBonds);
     this.settings={...defaults,...settings};
     this.stats=stats;
     this.random=random;
@@ -73,6 +98,9 @@ export class Office {
     this.effects=new Map();
     this.residents=new Map();
     this.lastHandoff=new Map();
+    this.meeting=null;
+    this.nextVisit=0;
+    this.pairHistory=new Map();
     this.lastLines=new Map();
     this.seq=0;
     this.shift=[];
@@ -81,20 +109,99 @@ export class Office {
     this.lastTick=0;
     this.finish=null;
   }
+  cancelVisit(now=this.lastTick){
+    const m=this.meeting;
+    if(!m)return;
+    this.bonds.pending.delete(m.start);
+    this.meeting=null;
+    // Release only the farewells actually parked by this invitation.
+    for(const id of [m.from,m.to]){
+      const desk=this.desks.get(id);
+      if(desk?.leave&&desk.finished===m.end&&now<m.end)desk.finished=now;
+    }
+  }
+  setRecording(enabled,now=Date.now()){
+    if(enabled===this.settings.recordBonds)return;
+    // Close the current time span under the OLD preference. A visit or handoff
+    // straddling a change must not earn credit when recording resumes.
+    this.tick(now);
+    this.bonds.pending.clear();
+    this.countableVisit=false;
+    if(this.finish)this.finish.skipCredit=true;
+    this.settings.recordBonds=enabled;
+  }
+  social(){
+    const s=this.settings;
+    return !this.suspended&&s.enabled&&!s.paused&&s.visits!=='off'&&s.mode!=='quiet';
+  }
+  planVisit(now){
+    const [min,span]={playful:[1,2],normal:[5,5],quiet:[15,15],off:[0,0]}[this.settings.visits];
+    this.nextVisit=now+60000*(min+this.random()*span);
+  }
+  invite(kind,from,to,now){
+    if(!this.social()||!from||!to||from===to||this.meeting)return;
+    if(kind==='join'&&now-(this.pairHistory.get([from,to].sort().join('/'))??-Infinity)<60000)return;
+    this.meeting=this.bonds.direct(visit(kind,from,to,now,this.bonds.level(from,to)),kind==='snack');
+    // Idle casts may chat, but a pending desktop receipt needs real work on both sides.
+    const working=id=>[...this.tasks.values()].some(t=>t.id===id&&t.waitAt>now&&this.confirmed(t));
+    this.countableVisit=kind==='handoff'||kind==='highfive'||
+      (kind==='farewell'?this.finish?.confirmed&&working(to):working(from)&&working(to));
+    // Let a departing partner finish their solo animation after returning.
+    // Never prolong a user's configured stay or replay an already finished farewell.
+    if(kind==='handoff'||kind==='farewell'||kind==='highfive'){
+      for(const id of kind==='highfive'?[from,to]:[from]){
+        const desk=this.desks.get(id);
+        if(desk?.leave>=this.meeting.end+4400&&now-desk.finished<4400)desk.finished=this.meeting.end;
+      }
+    }
+    this.pairHistory.set([from,to].sort().join('/'),now);
+    this.planVisit(now);
+    return true;
+  }
+  visitsFor(pets,now){
+    if(!this.social()){this.cancelVisit(now);this.nextVisit=0;return;}
+    const m=this.meeting;
+    if(m){
+      const pair=pets.filter(p=>p.id===m.from||p.id===m.to);
+      const interrupted=pair.some(p=>['error','stop'].includes(p.action)||
+        (m.scene==='handoff'||m.scene==='farewell'?(p.id===m.from?p.count>0:!p.active):
+         m.scene==='celebrate'?p.count>0:m.scene==='help'?!p.active:p.phase==='finishing'||p.phase==='rest'||p.status==='wait'));
+      if(pair.length===2&&!interrupted&&now<m.end)return m;
+      this.cancelVisit(now);
+    }
+    if(!this.nextVisit)this.planVisit(now);
+    if(now<this.nextVisit)return;
+    const available=pets.filter(p=>!p.action&&(p.active||(!p.level&&p.status==='idle')));
+    let selected,oldest=Infinity;
+    for(const [i,a] of available.entries())for(const b of available.slice(i+1)){
+      const last=this.pairHistory.get([a.id,b.id].sort().join('/'))||0;
+      if(last<oldest){oldest=last;selected=[a.id,b.id];}
+    }
+    if(!selected){this.nextVisit=now+15000;return;}
+    if(this.random()<.5)selected.reverse();
+    this.invite(['tea','snack','print','chat','chat','chat'][Math.floor(this.random()*6)],...selected,now);
+    return this.meeting;
+  }
   // Integrate elapsed evidence once per family. Never grant speculative future seconds.
   tick(now){
+    this.bonds.tick(now);
+    if(this.meeting?.end<=now)this.meeting=null;
     if(now<this.lastTick || (this.lastTick && now-this.lastTick>60000)){
       this.tasks.clear();this.desks.clear();this.ended.clear();this.effects.clear();this.residents.clear();this.finish=null;
+      this.meeting=null;this.nextVisit=0;
     }
-    const spans=new Map();
+    const spans=new Map(),known=new Map();
     for(const [key,t] of this.tasks){
       const end=t.waitAt;
+      if(this.lastTick&&end>this.lastTick&&this.confirmed(t))
+        known.set(t.id,Math.max(known.get(t.id)||0,Math.min(now,end)));
       if(this.lastTick&&end>this.lastTick)spans.set(t.id,Math.max(spans.get(t.id)||0,Math.min(now,end)));
       if(now>=end+1000*this.settings.waitToIdleSec){
         this.tasks.delete(key);
-        if(!this.count(t.id))this.forget(t.id);
+        if(!this.count(t.id))this.forget(t.id,now);
       }
     }
+    if(this.settings.recordBonds)this.bonds.work(known,this.lastTick);
     for(const [id,end] of spans){
       let start=this.lastTick;
       while(start<end){
@@ -116,7 +223,12 @@ export class Office {
     for(const [id,end] of this.residents)if(end<=now&&!this.count(id))this.residents.delete(id);
   }
   count(id){return [...this.tasks.values()].filter(t=>t.id===id).length;}
-  forget(id){
+  confirmed(t){
+    const key=String(t.model||'').trim().toLowerCase();
+    return !t.restored&&(t.id!=='intern'||key==='intern'||this.settings.mapping[key]==='intern');
+  }
+  forget(id,now=this.lastTick){
+    if(this.meeting?.from===id||this.meeting?.to===id)this.cancelVisit(now);
     this.residents.delete(id);this.effects.delete(id);this.desks.delete(id);
     if(this.finish?.id===id)this.finish=null;
   }
@@ -156,7 +268,7 @@ export class Office {
       if(!this.count(previous))this.forget(previous);
       this.residents.set(id,Infinity);this.updateDesk(id,now);
     }
-    this.finish=null;
+    this.finish=null;this.cancelVisit();
   }
   effect(id,kind,now,text='',duration=3500){
     const old=this.effects.get(id);
@@ -209,6 +321,7 @@ export class Office {
         if(kind!=='done')this.effect(id,kind,now,'',1600);
         return;
       }
+      if(this.meeting?.from===id||this.meeting?.to===id)this.cancelVisit(now);
       const stay=now+this.settings.doneToLeaveSec*1000;
       this.residents.set(id,Math.max(old.start+this.settings.minStaySec*1000,stay));
       const d=this.desks.get(id);
@@ -219,10 +332,19 @@ export class Office {
       if(corrected){if(!this.count(id))this.forget(id);return;}
       this.effect(id,kind,now,kind==='done'?closingLines[id]:'');
       if(kind==='done'){
+        const confirmed=this.confirmed(old)&&old.waitAt>=now;
         if(this.finish&&this.finish.id!==id&&now-this.finish.at<2500&&old.start<this.finish.at){
-          for(const who of [id,this.finish.id])this.effect(who,'highfive',now);
+          if(this.settings.recordBonds&&!this.finish.skipCredit&&confirmed&&this.finish.confirmed)this.bonds.milestone(this.finish.id,id,now,'celebrate');
+          if(this.residents.has(this.finish.id)&&this.invite('highfive',this.finish.id,id,now)){
+            this.countableVisit=confirmed&&this.finish.confirmed;
+            for(const who of [id,this.finish.id])this.effect(who,'highfive',now);
+          }
           this.finish=null;
-        }else this.finish={id,at:now};
+        }else{
+          this.finish={id,at:now,confirmed};
+          const staying=[...this.tasks.values()].find(t=>t.id!==id&&t.waitAt>now);
+          if(staying&&d?.leave>=now+12000)this.invite('farewell',id,staying.id,now);
+        }
       }
       return;
     }
@@ -235,33 +357,44 @@ export class Office {
     const sources=old?.sources||new Set();
     if(source)sources.add(source);
     const newTurn=!!(old&&turn&&old.turn&&old.turn!==turn&&!mirrored);
-    this.tasks.set(key,{id,model,source:mirrored?old.source:source,at:now,waitAt,
+    this.tasks.set(key,{id,model,restored:!!event.restored,source:mirrored?old.source:source,at:now,waitAt,
       start:newTurn?now:old?.start??now,turn:mirrored?old.turn:turn||old?.turn,
       aliases,sources,execution:execution||(newTurn?undefined:old?.execution)});
     this.residents.set(id,Infinity);
     const desk=this.updateDesk(id,now);
+    // Desk furniture can still be on screen when a genuine new turn arrives.
+    // Its exit animation must not control whether the handoff earns credit.
+    const prev=this.finish;
+    const gap=prev?now-prev.at:Infinity;
+    const pair=prev?.id+'-'+id;
+    const handoff=!waiting&&!old&&prev?.confirmed&&prev.id!==id&&this.tasks.size===1&&this.confirmed(this.tasks.get(key))&&
+      gap<this.settings.handoffWindowSec*1000&&now-(this.lastHandoff.get(pair)??-Infinity)>=180000;
+    if(handoff){
+      this.lastHandoff.set(pair,now);
+      if(this.settings.recordBonds&&!prev.skipCredit)this.bonds.milestone(prev.id,id,now,'handoff');
+    }
     if(corrected||resuming||event.restored){
+      if(this.meeting?.from===id||this.meeting?.to===id)this.cancelVisit(now);
       if(resuming)this.effects.delete(id);
       this.finish=null;
       return;
     }
     if(waiting||old&&desk.active<=wasWorking)return;
-    const prev=this.finish;
     this.finish=null;
-    const gap=prev?now-prev.at:Infinity;
-    const pair=prev?.id+'-'+id;
-    if(desk.active>1)this.effect(id,'busy',now);
+    if(desk.active>1){
+      this.effect(id,'busy',now);
+      if(desk.active>=3&&desk.active<=4&&desk.active>wasWorking&&!this.meeting){
+        const helper=[...this.desks].find(([who,d])=>who!==id&&d.active>0&&d.active<desk.active);
+        if(helper)this.invite('help',helper[0],id,now);
+      }
+    }
     else if(old)return;
-    else if(id!=='intern'&&prev&&prev.id!==id&&this.tasks.size===1&&this.residents.has(prev.id)&&
-      gap<this.settings.handoffWindowSec*1000&&(gap<=10000||this.random()<.45)&&
-      now-(this.lastHandoff.get(pair)??-Infinity)>=180000){
-      this.lastHandoff.set(pair,now);
-      this.residents.set(prev.id,Math.max(this.residents.get(prev.id),now+3500));
+    else if(handoff&&this.residents.has(prev.id)&&(gap<=10000||this.random()<.45)&&this.invite('handoff',prev.id,id,now)){
       this.effect(prev.id,'handoff',now);
       this.effect(id,'receive',now,pair==='gpt-claude'?'让我来收尾吧。':'');
     }else if(this.tasks.size>1){
-      const peer=[...this.tasks.values()].find(t=>t.id!==id);
-      this.effect(id,'join',now,peer?.id==='gpt'&&id==='claude'?'这次也要比速度吗？':'');
+      const peer=[...this.tasks.values()].find(t=>t.id!==id&&t.waitAt>now);
+      this.effect(id,this.invite('join',id,peer?.id,now)?'join':'start',now);
     }else this.effect(id,'start',now);
   }
   snapshot(now=Date.now()){
@@ -281,7 +414,7 @@ export class Office {
         const id=fixed&&!ids.includes(fixed)?fixed:this.shift.find(k=>!slots.includes(k)&&!ids.includes(k));
         ids.push(id||bios.find(k=>!ids.includes(k)));
       }
-      if(now>=this.nextBreak){
+      if(!this.meeting&&now>=this.nextBreak){
         const id=ids[Math.floor(this.random()*ids.length)];
         const [kind,text]=breaks[id];
         this.effect(id,kind,now,text,kind==='sleep'?20000:6000);
@@ -303,29 +436,46 @@ export class Office {
       const sources=[...new Set(current.flatMap(t=>[...t.sources]))];
       const desk=this.desks.get(id);
       const active=desk?.active||0,waiting=current.length-active;
-      const phase=desk?.leave?(now-desk.finished<4400?'finishing':'rest'):status;
+      const phase=desk?.leave?(now<desk.finished?'visiting':now-desk.finished<4400?'finishing':'rest'):status;
       return {id,count:current.length,active,waiting,status,sources,phase,
         level:desk?.level||0,round:desk?.round||0,item:desk?.item??0,changed:desk?.changed||0,
         finished:desk?.finished||0,leave:desk?.leave||0,model:/^[a-z0-9_+.:@/-]{1,100}$/i.test(model||'')?model:'',
         action:fx?.kind||'',serial:fx?.serial||0,until:fx?.until||0,
         line:cfg.dialogue&&cfg.mode!=='quiet'?fx?.line||'':''};
     });
-    return {pets,hiddenCount:ids.length-pets.length};
+    const meeting=this.visitsFor(pets,now);
+    for(const p of pets)if(p.phase==="visiting"&&!meeting){
+      p.finished=this.desks.get(p.id).finished;
+      p.phase=now-p.finished<4400?"finishing":"rest";
+    }
+    // Pair-only effects must not survive a cancelled meeting or appear on a lone desk.
+    for(const p of pets)if(['handoff','receive','highfive','join'].includes(p.action)&&
+      p.id!==meeting?.from&&p.id!==meeting?.to){p.action='';p.line='';}
+    return {pets,hiddenCount:ids.length-pets.length,...(meeting?{meeting}: {})};
   }
 }
-export const scenarios=['start','busy','join','handoff','done','error','stop','wait','sleep','crown','highfive'];
+export const scenarios=['chat','help','farewell','celebrate','start','busy','join','handoff','tea','snack','print','done','error','stop','wait','sleep','crown','highfive'];
 export function preview(id,peer,scene,now,settings){
   if(!Object.hasOwn(members,id)||!Object.hasOwn(members,peer)||id===peer||!scenarios.includes(scene))throw Error('scene');
-  const office=new Office({...settings,mapping:{},minStaySec:20,doneToLeaveSec:45});
+  const office=new Office({...settings,enabled:true,paused:false,visits:'normal',mode:'normal',mapping:{},minStaySec:20,doneToLeaveSec:45});
   const send=(key,kind,ms,model=key)=>office.event({key,kind,model},ms);
   send(id,'start',now-1000);
   if(scene==='busy')for(let i=1;i<4;i++)send(id+i,'start',now-500+i,id);
-  if(['join','highfive'].includes(scene))send(peer,'start',now-500);
+  if(['join','highfive','tea','snack','print','chat','help','farewell','celebrate'].includes(scene))send(peer,'start',now-500);
   if(['done','error','stop'].includes(scene))send(id,scene,now);
-  if(scene==='highfive'){send(id,'done',now-100);send(peer,'done',now);}
+  if(scene==='help')for(let i=1;i<3;i++)send(peer+i,'start',now-350+i,peer);
+  if(scene==='farewell')send(id,'done',now);
+  if(scene==='highfive'||scene==='celebrate'){send(id,'done',now-100);send(peer,'done',now);}
   if(scene==='handoff'){office.settings.handoffWindowSec=30;send(id,'done',now-100);send(peer,'start',now);}
   if(scene==='crown'){office.effects.clear();office.effect(id,'crown',now);}
   const view=office.snapshot(now);
+  if(Object.hasOwn(conversations,scene)||Object.hasOwn(relationship,scene)){
+    view.meeting=visit(scene,id,peer,now);
+    for(const p of view.pets){
+      p.action=p.id===id?(scene==='join'?'start':scene):(scene==='handoff'?'receive':scene);
+      p.line=view.meeting.lines[p.id===id?0:1];
+    }
+  }
   for(const p of view.pets){
     if(scene==='sleep'||scene==='wait'){
       p.action=scene;p.status=scene;p.phase=scene;p.line='';p.count=scene==='sleep'?0:1;

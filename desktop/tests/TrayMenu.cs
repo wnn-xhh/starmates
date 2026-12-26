@@ -8,6 +8,7 @@ using System.Windows.Forms;
 
 internal sealed class DashboardWindow : Form {
     public event Action<Uri> Started;
+    public event Action<bool> PowerChanged;
     public event Action ToggleHidden,ExitRequested;
     public bool BindShortcut(){return false;}
     public void Present(string page){Show();}
@@ -18,12 +19,15 @@ internal sealed class DashboardWindow : Form {
     }
 }
 internal sealed class PetWindow : Form {
+    public event Action<long> Performed;
+    public void Disconnect(){Hide();}
     public readonly Action RightClick;
     public PetWindow(Action menu,Action open){RightClick=menu;}
     public Screen Display { get{return Screen.PrimaryScreen;} }
     public void UpdateScene(Scene scene,bool hidden){}
     public void RefreshVisibility(bool hidden){}
     public void MoveTo(Screen display){}
+    public void MenuOpen(bool open){}
     public void Reload(){}
 }
 
@@ -54,12 +58,19 @@ internal static class TrayMenuTest {
                 ToolStripDropDownCloseReason.Keyboard,ToolStripDropDownCloseReason.ItemClicked};
             int handles=0;
             for(int i=0;i<80;i++){
+                scene.settings.visits=i%2==0?"off":"quiet";
+                scene.settings.recordBonds=i%2==1;
                 var menu=Open(pet);
                 if(i==0)Console.WriteLine("First menu opened");
                 if(i==8)handles=GetGuiResources(Process.GetCurrentProcess().Handle,0);
                 var range=(ToolStripMenuItem)menu.Items["range"];
                 if(!((ToolStripMenuItem)range.DropDownItems[1]).Checked)
                     throw new Exception("Stale activity range");
+                var options=(ToolStripMenuItem)menu.Items["petOptions"];
+                var visits=(ToolStripMenuItem)options.DropDownItems["visits"];
+                if(!((ToolStripMenuItem)visits.DropDownItems[i%2==0?3:2]).Checked||
+                    ((ToolStripMenuItem)options.DropDownItems["recordBonds"]).Checked!=scene.settings.recordBonds)
+                    throw new Exception("Stale interaction settings");
                 if(i%3==1)range.ShowDropDown();
                 if(i%5==3){
                     pet.RightClick();

@@ -1,5 +1,5 @@
 # Build a self-contained, current-user Windows x64 installer.
-param([switch]$Preview)
+param([switch]$Preview,[string]$PreviewName='StarMates-Preview')
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $root 'package.json') | ConvertFrom-Json).version
@@ -55,17 +55,35 @@ try {
         Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
         foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
     } finally { $zip.Dispose() }
-    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs','character-packs.mjs')) {
+    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs','character-packs.mjs','tools.mjs')) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
+    }
+    foreach($name in @('bonds.mjs','episodes.mjs')){
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
+    foreach($name in @('album.js','album.css','story-player.js')){
+        Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
+    }
     Copy-Item -LiteralPath (Join-Path $root 'public/desk-layout.json') -Destination $public
+    foreach ($file in @('pairs.js','pair-scripts.js','duets.js','duet-cels.js','office-gestures-0.png','office-gestures-1.png','office-gestures-2.png','office-gestures-3.png','duet-handoff.png','duet-highfive.png','duet-tea.png','duet-snack.png','duet-join.png','duet-print.png')) {
+        Copy-Item -LiteralPath (Join-Path $root "public/$file") -Destination $public
+    }
+    foreach ($i in 1..55) {
+        Copy-Item -LiteralPath (Join-Path $root ("public/duet-pair-{0:D2}.png" -f $i)) -Destination $public
+        foreach ($prefix in @('story-pair','keepsake')) {
+            Copy-Item -LiteralPath (Join-Path $root ("public/$prefix-{0:D2}.png" -f $i)) -Destination $public
+        }
+    }
     $desks = Get-Content -LiteralPath (Join-Path $root 'public/desk-layout.json') -Raw | ConvertFrom-Json
     foreach ($role in $desks.PSObject.Properties.Name) {
         Copy-Item -LiteralPath (Join-Path $root "public/office-keys-$role.png") -Destination $public
     }
-    foreach ($name in @('index.html','app.js','charts.js','icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','showcase.js','office.css','studio.css','sea.png','paging.js','workstations.png','desk-helpers.png','desk-equipment.png','office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png','office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png','office-pose-0.png','office-pose-1.png','office-pose-2.png','office-final-grok.png','office-final-claude.png','office-final-doubao.png')) {
+    foreach ($name in @('index.html','app.js','charts.js','icons.js','tool-icons.js','pricing.js','style.css','mark.svg','members.js','office.js','reactions.js','showcase.js','office.css','studio.css','sea.png','paging.js','workstations.png','office-shared.png','office-handheld.png','desk-helpers.png','desk-equipment.png','office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png','office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png','office-pose-0.png','office-pose-1.png','office-pose-2.png','office-final-grok.png','office-final-claude.png','office-final-doubao.png')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
+    }
+    if (Test-Path -LiteralPath (Join-Path $root 'public/tool-icons')) {
+        Copy-Item -Path (Join-Path $root 'public/tool-icons') -Destination $public -Recurse -Force
     }
     Copy-Item -LiteralPath (Join-Path $root 'CREDITS.md') -Destination $notices
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -74,16 +92,21 @@ try {
     [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyVersion("{0}.0")][assembly: System.Reflection.AssemblyFileVersion("{0}.0")]' -f $version))
     $common = @('/nologo','/codepage:65001','/optimize+','/target:winexe','/platform:x64',"/win32icon:$icon",
         "/resource:$PSScriptRoot\update-key.xml,update-key.xml",'/r:System.Windows.Forms.dll')
-    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\StarMates.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\StarMates.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" "$PSScriptRoot\Tray.cs" "$PSScriptRoot\PetWindow.cs" "$PSScriptRoot\Characters.cs" "$PSScriptRoot\DeskHelpers.cs" "$PSScriptRoot\OfficeTeam.cs" "$PSScriptRoot\DeskShift.cs" $versionSource
+    & $csc @common "/win32manifest:$PSScriptRoot\app.manifest" "/out:$payload\StarMates.exe" /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll "/r:$payload\Microsoft.Web.WebView2.Core.dll" "/r:$payload\Microsoft.Web.WebView2.WinForms.dll" "$PSScriptRoot\StarMates.cs" "$PSScriptRoot\DesktopUpdate.cs" "$PSScriptRoot\UpdatePackage.cs" "$PSScriptRoot\Tray.cs" "$PSScriptRoot\PetWindow.cs" "$PSScriptRoot\OfficeFloor.cs" "$PSScriptRoot\Characters.cs" "$PSScriptRoot\DeskHelpers.cs" "$PSScriptRoot\OfficeTeam.cs" "$PSScriptRoot\DeskShift.cs" $versionSource
     if ($LASTEXITCODE -ne 0) { throw 'Desktop launcher compilation failed.' }
     if ($Preview) {
-        $target = Join-Path $releaseDir 'StarMates-Preview'
+        if($PreviewName -notmatch '^StarMates-[a-zA-Z0-9.-]+$'){throw 'Invalid preview name'}
+        $target = Join-Path $releaseDir $PreviewName
         $null = [IO.Directory]::CreateDirectory($target)
         [IO.File]::WriteAllText((Join-Path $payload 'preview.flag'), 'Local preview')
         Copy-Item -Path "$payload\*" -Destination $target -Recurse -Force
         Write-Output "Preview: $target\StarMates.exe"
         return
     }
+    $webpZip = Get-Archive 'webp-1.5.0.zip' 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0-windows-x64.zip' 'E8FE3BC7EB09774E69261A42BF9FA8A37AB5F3EECAAB199F6420E6F9E822090C'
+    [IO.Compression.ZipFile]::ExtractToDirectory($webpZip, $work)
+    $codec = Join-Path $work 'libwebp-1.5.0-windows-x64\bin'
+    Copy-Item -Path "$PSScriptRoot\libwebp-*.txt" -Destination $notices
     $manifest = Join-Path $work 'installed-files.txt'
     $files = @(Get-ChildItem -LiteralPath $payload -File -Recurse | ForEach-Object { $_.FullName.Substring($payload.Length+1) })
     [IO.File]::WriteAllLines($manifest, [string[]]($files + @('Uninstall.exe','StarMates.Update.exe')))
@@ -97,10 +120,27 @@ try {
         'RMDir "$INSTDIR\' + $_.FullName.Substring($payload.Length+1) + '"'
     })
     [IO.File]::WriteAllLines($cleanup, [string[]]$lines, [Text.Encoding]::UTF8)
+    # Keep PNG names in the update and uninstall manifests. Only compress the staged copies.
+    $art = Join-Path $work 'art.nsh'
+    $encoded = [IO.Directory]::CreateDirectory((Join-Path $cacheDir 'webp-1.5.0-q80-a85')).FullName
+    $commands = foreach ($png in (Get-ChildItem -LiteralPath $public -File -Filter '*.png')) {
+        if ($png.Name -notmatch '^[a-zA-Z0-9_.-]+$') { throw "Unexpected asset: $png" }
+        $target = Join-Path $encoded ((Get-Digest $png.FullName) + '.webp')
+        if (!(Test-Path -LiteralPath $target)) {
+            $temp = Join-Path $work 'encoded.webp'
+            & "$codec\cwebp.exe" -quiet -q 80 -alpha_q 85 -m 4 $png.FullName -o $temp
+            if ($LASTEXITCODE -ne 0) { throw "Cannot pack $png" }
+            Move-Item -LiteralPath $temp -Destination $target -Force
+        }
+        '!insertmacro DecodeArt "' + $target + '" "' + $png.Name + '"'
+        Remove-Item -LiteralPath $png.FullName
+    }
+    [IO.File]::WriteAllLines($art, [string[]]$commands, [Text.Encoding]::UTF8)
     $name = "StarMates-Setup-$version-windows-x64.exe"
     $output = Join-Path $work $name
-    & "$work\nsis-3.11\makensis.exe" /V2 /INPUTCHARSET UTF8 "/DAPP_VERSION=$version" "/DOUTPUT=$output" "/DICON_FILE=$icon" "/DPAYLOAD=$payload" "/DCLEANUP=$cleanup" "$PSScriptRoot\installer.nsi"
+    & "$work\nsis-3.11\makensis.exe" /V2 /INPUTCHARSET UTF8 "/DAPP_VERSION=$version" "/DOUTPUT=$output" "/DICON_FILE=$icon" "/DPAYLOAD=$payload" "/DCLEANUP=$cleanup" "/DART=$art" "/DDECODER=$codec\dwebp.exe" "$PSScriptRoot\installer.nsi"
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+    if ((Get-Item -LiteralPath $output).Length -gt 128MB) { throw 'Installer exceeds the desktop updater limit.' }
     $null = [IO.Directory]::CreateDirectory($releaseDir)
     $release = Join-Path $releaseDir $name
     Copy-Item -LiteralPath $output -Destination $release -Force

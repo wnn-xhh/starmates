@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
 using System.Collections.Generic;
 using System.Web.Script.Serialization;
@@ -80,6 +81,7 @@ internal sealed partial class Characters {
     private long bytes;
     private readonly string root=PackRoot();
     private readonly string deskFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app","public","workstations.png");
+    internal string SharedPath {get{return Path.Combine(Path.GetDirectoryName(deskFile),"office-shared.png");}}
     private Bitmap stations;
     private readonly DeskHelpers companions=new DeskHelpers();
     private bool triedStations;
@@ -91,6 +93,8 @@ internal sealed partial class Characters {
     }
     private static readonly Color ink=Color.FromArgb(48,45,80);
     public void Reset(){
+        if(duetSheet!=null)duetSheet.Dispose();
+        duetSheet=null;duetName=null;
         companions.Dispose();ClearShift();
         if(stations!=null)stations.Dispose();
         stations=null;triedStations=false;
@@ -234,7 +238,7 @@ internal sealed partial class Characters {
         string fallback=p.status=="work"?"type_normal":p.status;
         string[] frames;
         if(pack.animations!=null)foreach(string key in new string[]{action,fallback,"idle"}){
-            if(key!="" && pack.animations.TryGetValue(key,out frames)&&frames!=null&&frames.Length>0){
+            if(!String.IsNullOrEmpty(key)&&pack.animations.TryGetValue(key,out frames)&&frames!=null&&frames.Length>0){
                 long tick=key=="walk"&&stride>=0?(long)Math.Floor(stride+0.5):ms/115;
                 var frame=Load(p.id,frames[tick%frames.Length]);
                 if(frame!=null){g.DrawImage(frame,20,66,160,160);return true;}
@@ -346,7 +350,7 @@ internal sealed partial class Characters {
                     if(atlas.Width==1536&&atlas.Height==1024)
                         stations=atlas.Clone(new Rectangle(0,0,1536,1024),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 }
-            }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}
+            }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}catch(OutOfMemoryException){}
         }
         return stations!=null;
     }
@@ -430,11 +434,11 @@ internal sealed partial class Characters {
             Shape(g,Color.FromArgb(255,199,65),new Point(-18,4),new Point(-23,-18),new Point(-10,-10),new Point(0,-24),new Point(10,-10),new Point(23,-18),new Point(18,4));
             Dot(g,Color.White,-3,-10,6,6);g.Restore(state);
     }
-    internal bool Draw(Graphics g,Pet p,string action,bool crown,long ms,string mode="normal",PetWalk gait=null,Tap tap=null){
+    internal bool Draw(Graphics g,Pet p,string action,bool crown,long ms,string mode="normal",PetWalk gait=null,Tap tap=null,long wall=0){
         var pack=Get(p.id);
         if(p.level>0&&tap==null&&gait==null&&action!="drag"&&action!="land"&&
            action!="handoff"&&action!="receive"&&action!="highfive"&&action!="error"&&action!="stop"&&
-           DrawShift(g,p,ms,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),mode=="quiet")){
+           DrawShift(g,p,ms,wall==0?DateTimeOffset.UtcNow.ToUnixTimeMilliseconds():wall,mode=="quiet")){
             if(crown)DrawCrown(g,pack);
             return true;
         }
@@ -481,10 +485,67 @@ internal sealed partial class Characters {
         if(mark!="")using(var f=new Font("Segoe UI",26,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString(mark,f,Brushes.DarkOrange,153,77);
         return pose!=null;
     }
-    internal static void Deliver(Graphics g,long age){
-        double t=Math.Max(0,Math.Min(1,(age-400)/1750.0));
-        float x=117+(float)(122*t),y=143-(float)(54*Math.Sin(Math.PI*t));
-        Box(g,Color.FromArgb(255,199,80),x,y,42,30,4);
-        using(var pen=new Pen(ink,2)){g.DrawLine(pen,x,y+1,x+21,y+15);g.DrawLine(pen,x+21,y+15,x+42,y+1);}
+    // One invitation at a time, so retain at most one atlas. Read it on approach.
+    private Bitmap duetSheet;
+    private string duetName;
+    internal bool PrepareDuet(Rendezvous r){
+        Visit v=r.visit;
+        if(!r.travel||v.duet==null||v.duet.times==null||v.duet.times.Length==0||
+            Get(v.from)==null||Get(v.to)==null)return false;
+        if(v.duet.pair<0||v.duet.pair>55)return false;
+        string key=v.duet.pair==0?v.kind:"pair-"+v.duet.pair.ToString("D2");
+        if(duetName==key)return duetSheet!=null;
+        if(duetSheet!=null)duetSheet.Dispose();
+        duetSheet=null;duetName=key;
+        switch(v.kind){
+            case "tea":case "handoff":case "snack":case "join":case "print":case "highfive":break;
+            default:return false;
+        }
+        var path=Path.Combine(Path.GetDirectoryName(deskFile),"duet-"+key+".png");
+        try{
+            using(var sheet=new Bitmap(path)){
+                if(sheet.Width!=1664||sheet.Height!=240*((v.duet.times.Length+3)/4))return false;
+                duetSheet=sheet.Clone(new Rectangle(Point.Empty,sheet.Size),PixelFormat.Format32bppPArgb);
+            }
+        }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}catch(OutOfMemoryException){}
+        return duetSheet!=null;
+    }
+    internal void DrawDuet(Graphics g,Rendezvous r){
+        int index=r.Cel();
+        var save=g.Save();
+        g.TranslateTransform((r.a.X+r.b.X+r.cell)*.5f,(r.a.Y+r.b.Y)*.5f);
+        float unit=r.cell/200f;
+        bool flip=(r.visit.from==r.visit.duet.left)!=(r.a.X<r.b.X);
+        g.ScaleTransform(flip?-unit:unit,unit);
+        g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+        g.DrawImage(duetSheet,new RectangleF(-143,67,286,165),
+            new RectangleF(index%4*416,index/4*240,416,240),GraphicsUnit.Pixel);
+        if(r.visit.kind=="highfive"&&r.visit.duet.pair==0){
+            float t=(r.age-3672)/520f;
+            if(t>0&&t<1){
+                using(var pen=new Pen(Color.FromArgb((int)(245*Math.Sin(Math.PI*t)),255,176,49),2.2f)){
+                    pen.StartCap=pen.EndCap=LineCap.Round;
+                    for(int i=-2;i<=2;i++){
+                        double a=i*.38;
+                        float x=(float)Math.Sin(a),y=-(float)Math.Cos(a),d=24+32*t;
+                        g.DrawLine(pen,d*x,117+d*y,(d+6)*x,117+(d+6)*y);
+                    }
+                }
+            }
+        }
+        g.Restore(save);
+    }
+    internal void VisitorCrown(Graphics g,Pet p){DrawCrown(g,Get(p.id));}
+    internal void EmptyDesk(Graphics g,Pet p,long ms,long wall){
+        if(p.level>0)DrawShift(g,p,ms,wall,true,true);
+    }
+    // Use the pack's dedicated standing frames, without the seated fallback or a second desk.
+    internal void Visitor(Graphics g,Pet p,string action,bool crown,long ms,double steps,int facing){
+        var pack=Get(p.id);
+        var save=g.Save();
+        if(facing<0){g.TranslateTransform(200,0);g.ScaleTransform(-1,1);}
+        if(!Packed(g,pack,p,action,ms,steps))Intern(g,p,action,ms);
+        g.Restore(save);
+        if(crown)DrawCrown(g,pack);
     }
 }

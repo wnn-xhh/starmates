@@ -9,6 +9,7 @@ using System.Web.Script.Serialization;
 
 internal class DashboardWindow : Form {
     public event Action<Uri> Started;
+    public event Action<bool> PowerChanged;
     public event Action ToggleHidden,ExitRequested;
     public bool BindShortcut(){return false;}
     public void Quit(){}
@@ -26,6 +27,23 @@ internal static class PetTaps {
         Mouse(pet,"Down",x,clicks);Mouse(pet,"Up",x,clicks);
     }
     static Bitmap Surface(PetWindow pet){return (Bitmap)Field(Field(pet,"surface"),"bitmap");}
+    static void TestMissingArt(){
+        var art=new Characters();
+        var root=Path.GetFullPath(".build/missing-art-test");
+        Directory.CreateDirectory(root);
+        var file=Path.Combine(root,"bad.png");
+        File.WriteAllText(file,"partial png");
+        typeof(Characters).GetField("root",Private).SetValue(art,root);
+        typeof(Characters).GetField("deskFile",Private).SetValue(art,file);
+        var p=new Pet{id="gpt",name="GPT",color="#6B55AA",status="work",phase="work",active=1,count=1,level=1};
+        using(var b=new Bitmap(200,250))
+        using(var g=Graphics.FromImage(b)){
+            art.Draw(g,p,"",false,1100);
+            Check(b.GetPixel(100,105).A>80&&b.GetPixel(100,205).A>80,"missing pack fallback");
+        }
+        art.Reset();
+        Console.WriteLine("Missing character pack and damaged desk fallback OK");
+    }
     static void TestClips(Characters art,Pet[] pets){
         using(var b=new Bitmap(200,250))
         using(var g=Graphics.FromImage(b)){
@@ -103,6 +121,8 @@ internal static class PetTaps {
         }
     }
     static void TestShift(Characters art,Pet[] pets){
+        var images=(Dictionary<string,Bitmap>)Field(art,"shiftArt");
+        var resting=(Dictionary<string,Bitmap>)Field(art,"resting");
         using(var frame=new Bitmap(200,250))
         using(var g=Graphics.FromImage(frame)){
             foreach(var p in pets){
@@ -115,18 +135,13 @@ internal static class PetTaps {
                     Check(frame.GetPixel(100,205).A>80,p.id+" invisible desk");
                 }
                 p.count=p.active=0;p.status="idle";p.leave=now+20000;
-                foreach(int t in new[]{250,1250,2100,2950,4800}){
+                foreach(int t in new[]{250,1250,2100,2950}){
                     p.finished=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-t;
                     p.phase=t<4400?"finishing":"rest";
                     g.Clear(Color.Transparent);
                     Check(art.Draw(g,p,t<3500?"done":"",false,t),p.id+" finish");
                     Check(frame.GetPixel(100,205).A>80,p.id+" missing rest desk");
                 }
-                p.level=p.item=0;p.phase=null;p.changed=p.finished=p.leave=0;
-            }
-            var images=(Dictionary<string,Bitmap>)Field(art,"shiftArt");
-            foreach(var pair in images)Check(pair.Value!=null,"bad artwork "+pair.Key);
-            foreach(var p in pets){
                 Bitmap sheet;
                 Check(images.TryGetValue("keys-"+p.id,out sheet)&&sheet!=null&&sheet.Width==1536&&sheet.Height==1024,
                     "missing 3x2 finish sheet: "+p.id);
@@ -135,7 +150,18 @@ internal static class PetTaps {
                     Check(sheet.GetPixel(x,y).A<20&&sheet.GetPixel(x+256,y+228).A>100,
                         "invalid transparent cel "+cell+" for "+p.id);
                 }
+                p.phase="rest";p.finished=now-4800;
+                for(int t=0;t<500;t+=200){
+                    g.Clear(Color.Transparent);
+                    Check(art.Draw(g,p,"",false,4800+t,"normal",null,null,now+t),p.id+" rest");
+                    Check(frame.GetPixel(100,205).A>80,p.id+" missing rest desk");
+                    Check(!images.ContainsKey("keys-"+p.id)&&resting[p.id].Width==512,p.id+" rest retained full atlas");
+                }
+                p.level=p.item=0;p.phase=null;p.changed=p.finished=p.leave=0;
+                art.RetireScenes(pets,false);
+                Check(resting.Count==0,"retained old rest cel");
             }
+            foreach(var pair in images)Check(pair.Value!=null,"bad artwork "+pair.Key);
             for(int i=0;i<4;i++)Check(images.ContainsKey("props-"+i),"missing props "+i);
             Console.WriteLine("Verified live tiers, 11 finishing sequences, rest and artwork");
         }
@@ -160,6 +186,7 @@ internal static class PetTaps {
     [STAThread] static int Main(string[] args){
         try{
             var pets=new JavaScriptSerializer().Deserialize<Pet[]>(File.ReadAllText(args[0]));
+            TestMissingArt();
             TestHelpers(pets);
             int opened=0;
             using(var window=new PetWindow(delegate{},delegate{opened++;})){
@@ -212,6 +239,35 @@ internal static class PetTaps {
                 // Hide before releasing so the test never writes the real saved desktop position.
                 window.RefreshVisibility(true);
                 Mouse(window,"Up",x,1);
+                Check(Field(window,"surface")==null&&!((Timer)Field(window,"clock")).Enabled,"hidden buffer or animation timer");
+                foreach(int size in new[]{50,100,150}){
+                    scene.settings.size=size;
+                    scene.settings.paused=true;
+                    window.UpdateScene(scene,false);
+                    Check(window.Visible&&!((Timer)Field(window,"clock")).Enabled,"pause");
+                    Check(Surface(window).Width>0,"missing scaled surface");
+                    scene.settings.paused=false;
+                    window.UpdateScene(scene,false);
+                    Check(((Timer)Field(window,"clock")).Enabled,"resume");
+                    window.Disconnect();
+                    Check(!window.Visible&&Field(window,"surface")==null&&!((Timer)Field(window,"poll")).Enabled,"disconnect");
+                }
+                scene.meeting=new Visit{from=a.id,to=b.id};
+                window.UpdateScene(scene,false);
+                Check(scene.meeting==null&&window.Visible,"stale visit on reconnect");
+                typeof(PetWindow).GetField("full",Private).SetValue(window,true);
+                window.RefreshVisibility(false);
+                Check(!window.Visible&&Field(window,"surface")==null&&((Timer)Field(window,"poll")).Enabled,"full screen suspension");
+                scene.settings.fullScreen=false;
+                typeof(PetWindow).GetMethod("CheckDisplay",Private).Invoke(window,null);
+                Check(window.Visible&&((Timer)Field(window,"clock")).Enabled,"full screen resume");
+                window.UpdateScene(new Scene{settings=scene.settings,pets=new Pet[0]},false);
+                Check(!window.Visible,"empty scene");
+                Check(PetWindow.FrameInterval(scene.settings,false,30)==30,"normal cadence");
+                scene.settings.powerSave=true;
+                Check(PetWindow.FrameInterval(scene.settings,false,30)==60&&PetWindow.FrameInterval(scene.settings,true,30)==33&&
+                    PetWindow.FrameInterval(scene.settings,false,5)==200,"energy saving");
+                Console.WriteLine("Pause, scale, disconnect, empty and outdated scenes, power saving OK");
                 Console.WriteLine("Native clicks, double click, drag, reorder, expiry and visibility OK");
             }
             return 0;

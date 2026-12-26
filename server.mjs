@@ -6,6 +6,7 @@ import {Worker} from 'node:worker_threads';
 import {officeService} from './office-service.mjs';
 import {exchangeRate} from './exchange.mjs';
 import {createPriceSync} from './price-sync.mjs';
+import {detectTools,launchTool} from './tools.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4317);
@@ -18,12 +19,22 @@ if(desktop&&!process.env.STARMATES_DATA){
 const settingsFile = path.join(dir,'billing.json');
 const prices=await createPriceSync(path.join(path.dirname(settingsFile),'official-prices.json'));
 const assets = new Map([['/','index.html'],['/index.html','index.html'],['/app.js','app.js'],['/style.css','style.css'],['/icons.js','icons.js'],['/charts.js','charts.js'],['/mark.svg','mark.svg']]);
-const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'};
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.webp':'image/webp','.jpg':'image/jpeg','.json':'application/json'};
 assets.set('/pricing.js','pricing.js');
 assets.set('/paging.js','paging.js');
+assets.set('/tool-icons.js','tool-icons.js');
+for(let i=1;i<=55;i++){
+  const name='duet-pair-'+String(i).padStart(2,'0')+'.png';
+  assets.set('/'+name,name);
+  for(const prefix of ['keepsake-','story-pair-']){
+    const file=prefix+String(i).padStart(2,'0')+'.png';
+    assets.set('/'+file,file);
+  }
+}
 for(const name of [
-  'members.js','office.js','reactions.js','showcase.js','office.css','studio.css',
-  'sea.png','workstations.png','desk-layout.json','desk-helpers.png','desk-equipment.png',
+  'members.js','office.js','reactions.js','showcase.js','office.css','studio.css','album.js','album.css','story-player.js',
+  'pairs.js','pair-scripts.js','duets.js','duet-cels.js','office-gestures-0.png','office-gestures-1.png','office-gestures-2.png','office-gestures-3.png','duet-handoff.png','duet-highfive.png','duet-tea.png','duet-snack.png','duet-join.png','duet-print.png',
+  'sea.png','workstations.png','office-shared.png','office-handheld.png','desk-layout.json','desk-helpers.png','desk-equipment.png',
   'office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png',
   'office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png',
   'office-pose-0.png','office-pose-1.png','office-pose-2.png',
@@ -88,6 +99,23 @@ const server = http.createServer(async (req,res) => {
     if (!hosts.includes(req.headers.host)) return send(403,'text/plain','本机访问专用');
     const url = new URL(req.url, 'http://' + req.headers.host);
     if(url.pathname==='/api/live'||url.pathname.startsWith('/api/pet/'))return await office.route(req,res,url,send);
+    if(url.pathname==='/api/tools' && req.method==='GET'){
+      const tools=await detectTools({refresh:url.searchParams.has('refresh')});
+      return send(200,'application/json',JSON.stringify({tools,updated:Date.now()}));
+    }
+    if(url.pathname==='/api/tools/launch' && req.method==='POST'){
+      if(req.headers.origin!==url.origin || req.headers['content-type']!=='application/json')return send(403,'text/plain','仅支持本机页面操作');
+      let body='';
+      for await(const chunk of req){body+=chunk;if(body.length>2048)return send(413,'text/plain','数据过大');}
+      let payload;
+      try{payload=JSON.parse(body);}catch{return send(400,'application/json',JSON.stringify({error:'请求格式错误'}));}
+      try{
+        const result=await launchTool(payload?.name);
+        return send(200,'application/json',JSON.stringify(result));
+      }catch(e){
+        return send(e.status||500,'application/json',JSON.stringify({error:e.message||'启动工具失败'}));
+      }
+    }
     if(url.pathname==='/api/prices/refresh' && req.method==='POST'){
       if(req.headers.origin!==url.origin || req.headers['content-type']!=='application/json')return send(403,'text/plain','仅支持本机页面操作');
       await prices.refresh(true);
@@ -110,6 +138,16 @@ const server = http.createServer(async (req,res) => {
       const operation = saving.then(() => updateSettings(edit));
       saving = operation.catch(() => {});
       return send(200,'application/json',JSON.stringify(await operation));
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/tool-icons/')) {
+      const file = url.pathname.slice('/tool-icons/'.length);
+      if (/^[a-z0-9-]+\.(svg|png|ico|webp|jpg)$/i.test(file)) {
+        const ext = path.extname(file).toLowerCase();
+        try {
+          return send(200, mime[ext], await fs.readFile(path.join(root, 'public', 'tool-icons', file)));
+        } catch {}
+      }
+      return send(404, 'text/plain', '图标不存在');
     }
     if (req.method !== 'GET' || !assets.has(url.pathname)) return send(404,'text/plain','页面不存在');
     const asset = assets.get(url.pathname);

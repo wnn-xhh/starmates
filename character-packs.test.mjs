@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {Readable} from 'node:stream';
-import {importCharacterPackZip, inspectInstalledPacks, PackImportError} from './character-packs.mjs';
+import {importCharacterPackZip, inspectInstalledPacks, downloadAndImportPack, PackImportError} from './character-packs.mjs';
 import {officeService} from './office-service.mjs';
 
 function crc32(buf) {
@@ -145,6 +145,49 @@ test('officeService /api/pet/packs/import imports zip and bumps packsVersion', a
     assert.deepEqual(data.installed.claude.sort(), ['manifest.json', 'portrait.png']);
   } finally {
     await service.close();
+    await fs.rm(tmp, {recursive: true, force: true});
+  }
+});
+
+test('downloadAndImportPack falls back when primary returns HTML and supports cancellation', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'starmates-dl-'));
+  const packsDir = path.join(tmp, 'characters');
+  try {
+    const zipBuf = buildZip([
+      {name: 'characters/deepseek/manifest.json', data: '{"schemaVersion":1,"id":"deepseek"}'},
+      {name: 'characters/deepseek/portrait.png', data: PNG_HEAD}
+    ]);
+    const packDef = {
+      id: 'a',
+      label: '角色包 A',
+      sources: [
+        {name: 'Primary', url: 'https://primary.test/a.zip'},
+        {name: 'Fallback', url: 'https://fallback.test/a.zip'}
+      ]
+    };
+    const seenSources = [];
+    const fetchMock = async (url) => {
+      if (url.includes('primary')) {
+        return new Response('<html>login required</html>', {status: 200, headers: {'content-type': 'text/html'}});
+      }
+      return new Response(zipBuf, {status: 200, headers: {'content-length': String(zipBuf.length)}});
+    };
+    const result = await downloadAndImportPack(packDef, packsDir, {
+      fetchImpl: fetchMock,
+      onProgress: (p) => seenSources.push(`${p.stage}:${p.source}`)
+    });
+    assert.deepEqual(result.imported, ['deepseek']);
+    assert.ok(seenSources.includes('downloading:Primary'));
+    assert.ok(seenSources.includes('downloading:Fallback'));
+    assert.ok(seenSources.includes('installing:Fallback'));
+
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      () => downloadAndImportPack(packDef, packsDir, {fetchImpl: fetchMock, signal: ac.signal}),
+      (e) => e instanceof PackImportError && e.status === 499
+    );
+  } finally {
     await fs.rm(tmp, {recursive: true, force: true});
   }
 });

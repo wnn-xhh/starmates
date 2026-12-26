@@ -16,10 +16,12 @@ internal sealed partial class DeskHelpers : IDisposable {
                 if(source.Width==width&&source.Height==height)
                     return source.Clone(new Rectangle(0,0,width,height),PixelFormat.Format32bppPArgb);
             }
-        }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}
+        }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}catch(OutOfMemoryException){}
         return null;
     }
     public void Dispose(){
+        foreach(var tile in samples.Values)tile.Dispose();
+        samples.Clear();
         ReleaseTeam();
         foreach(var b in new[]{helpers,equipment,wing,dragon})if(b!=null)b.Dispose();
         helpers=equipment=wing=dragon=null;
@@ -56,14 +58,38 @@ internal sealed partial class DeskHelpers : IDisposable {
         new Rectangle(14,411,423,407),new Rectangle(448,426,394,368),new Rectangle(855,432,376,368),
         new Rectangle(0,820,470,414),new Rectangle(470,834,350,330),new Rectangle(904,809,300,417)
     };
-    private static void Place(Graphics g,Bitmap atlas,Rectangle tile,float x,float y,float width,float angle=0,bool left=false){
+    // Filter tiny moving parts once before rotation. Keep pivot coordinates in
+    // original artwork pixels; the atlas and all its samples share a lifetime.
+    private readonly System.Collections.Generic.Dictionary<Tuple<Bitmap,Rectangle,int>,Bitmap> samples=
+        new System.Collections.Generic.Dictionary<Tuple<Bitmap,Rectangle,int>,Bitmap>();
+    private static Bitmap Filter(Bitmap source,Rectangle tile,int width){
+        var b=new Bitmap(width,Math.Max(1,(int)Math.Round((double)width*tile.Height/tile.Width)),PixelFormat.Format32bppPArgb);
+        try{
+            using(var g=Graphics.FromImage(b)){
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                g.DrawImage(source,new Rectangle(Point.Empty,b.Size),tile,GraphicsUnit.Pixel);
+            }
+            return b;
+        }catch{b.Dispose();throw;}
+    }
+    private void Sample(Graphics g,Bitmap source,Rectangle dest,Rectangle tile,int width){
+        var key=Tuple.Create(source,tile,width);
+        Bitmap image;
+        if(!samples.TryGetValue(key,out image))samples[key]=image=Filter(source,tile,width);
+        g.InterpolationMode=InterpolationMode.Bilinear;
+        g.DrawImage(image,dest,0,0,image.Width,image.Height,GraphicsUnit.Pixel);
+    }
+    private void Place(Graphics g,Bitmap atlas,Rectangle tile,float x,float y,float width,float angle=0,bool left=false){
         if(atlas==null)return;
         var save=g.Save();
         float scale=width/tile.Width;
         g.TranslateTransform(x,y);
         if(angle!=0)g.RotateTransform(angle);
         g.ScaleTransform(left?-scale:scale,scale);
-        g.DrawImage(atlas,new Rectangle(-tile.Width/2,-tile.Height/2,tile.Width,tile.Height),tile,GraphicsUnit.Pixel);
+        var dest=new Rectangle(-tile.Width/2,-tile.Height/2,tile.Width,tile.Height);
+        if((atlas==friends||atlas==helpers||atlas==sun)&&tile.Width>width*2.5f)
+            Sample(g,atlas,dest,tile,(int)Math.Ceiling(width*2.5f));
+        else g.DrawImage(atlas,dest,tile,GraphicsUnit.Pixel);
         g.Restore(save);
     }
     internal void Behind(Graphics g,string id){
@@ -159,9 +185,9 @@ internal sealed partial class DeskHelpers : IDisposable {
         g.TranslateTransform(155,232);
         g.RotateTransform(active?10+39*beat:0);
         g.ScaleTransform(active?1.13f+.16f*Wave(9*t+.16):1,1);
-        g.DrawImage(wing,-155,-232,365,379);
+        Sample(g,wing,new Rectangle(-155,-232,365,379),new Rectangle(Point.Empty,wing.Size),128);
         g.Restore(hinge);
-        g.DrawImage(dragon,0,0,365,379);
+        Sample(g,dragon,new Rectangle(0,0,365,379),new Rectangle(Point.Empty,dragon.Size),128);
         g.Restore(save);
     }
     private void Sub(Graphics g,double t,bool reef,bool active){
