@@ -22,7 +22,7 @@ export const OFFICIAL_PACKS = {
     sizeText: '约 87 MiB',
     roles: ['grok', 'kimi', 'glm', 'minimax', 'doubao', 'intern'],
     sources: [
-      {name: 'Gitee', url: 'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip'},
+      {name: 'Gitee', url: 'https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip'},
       {name: 'GitHub', url: 'https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip'}
     ]
   }

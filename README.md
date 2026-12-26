@@ -25,7 +25,7 @@
 | 下载 | 包含角色 |
 | --- | --- |
 | [角色包 A（约 78 MiB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Characters-2.2.0-A.zip) · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-A.zip) | DeepSeek、GPT、Claude、Gemini、Qwen |
-| [角色包 B（约 87 MiB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip) · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip) | Grok、Kimi、GLM、MiniMax、豆包、实习生 |
+| [角色包 B（沿用 2.1.1，约 87 MiB）](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.1.1/StarMates-Characters-2.1.1-B.zip) · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Characters-2.2.0-B.zip) | Grok、Kimi、GLM、MiniMax、豆包、实习生 |
 
 1. 自定义过角色的用户请先备份同名角色文件夹。打开伴工室，进入左侧 **「偏好设置」**（或 **「成员图鉴」**）中的 **「角色素材包」** 卡片。
 2. 下载上方的角色包 A / B（**不用解压，也不用退出程序**）。
