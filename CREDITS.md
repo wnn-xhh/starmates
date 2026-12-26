@@ -15,11 +15,11 @@
 
 ## 素材使用说明
 
-- [工位截图](docs/screenshots/overview.png)中的 DeepSeek 立绘由 AI 参考上善无形（上善）的鲸鱼娘原设和 ZipZipPipe 的女仆鲸鱼娘设计重新绘制。该立绘按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 共享。两张界面截图中的其他角色形象参考了上表所列 ZipZipPipe 的作品。
+- [工位截图](docs/screenshots/overview.png)中的 DeepSeek 立绘由 AI 参考上善无形（上善）的鲸鱼娘原设和 ZipZipPipe 的女仆鲸鱼娘设计重新绘制。该立绘按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 共享。界面截图中的其他角色形象参考了上表所列 ZipZipPipe 的作品。
 - 鲸鱼娘的[原设声明](https://www.bilibili.com/opus/1231977657712771073)和[二创声明](https://t.bilibili.com/1231980045693616162)采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)。分享相关改编时需保留署名、来源和许可链接，说明改动，限非商业使用并以相同许可共享。
 - 素材包中 DeepSeek 的立绘、Q 版形象和动作帧同样按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 共享。
 - GPT、Claude、Gemini、Grok、Kimi、Qwen、GLM、MiniMax 和豆包的角色设计署名 ZipZipPipe，仅供非商业使用。参考[作者图集](https://www.pixiv.net/artworks/148186519)、[关于再创作的视频简介](https://www.bilibili.com/video/BV1bARXBYEZz/)和[社区整理的出处](https://github.com/shuaizenge/ai-girls/blob/main/NOTICE.md)。不将鲸鱼娘的许可扩展到其他角色。
-- 本仓库的 [MulanPSL-2.0](LICENSE) 不涵盖第三方美术作品。角色素材包作为 Gitee 发行版的独立附件提供，不含社区原画。请保留作者署名、来源及适用的许可说明。
+- 本仓库的 [MulanPSL-2.0](LICENSE) 不涵盖第三方美术作品。角色素材包作为 Gitee 和 GitHub 发行版的独立附件提供，不含社区原画。请保留作者署名、来源及适用的许可说明。
 
 ## 2.1 工位与收工动作
 
