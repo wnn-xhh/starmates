@@ -133,6 +133,36 @@ internal sealed partial class Characters {
             else pack.bindings.Remove(pair.Key);
         }
     }
+    private Dictionary<string,int[]> mattes;
+    // Remove the pale backing once, before scaling or caching. A fixed black
+    // point per clip keeps translucent edges from pulsing between poses.
+    private Bitmap Sprite(Bitmap source,string key){
+        if(mattes==null){
+            try{
+                string file=Path.Combine(Path.GetDirectoryName(deskFile),"sprite-mattes.json");
+                mattes=new JavaScriptSerializer().Deserialize<Dictionary<string,int[]>>(File.ReadAllText(file));
+            }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(InvalidOperationException){}
+            if(mattes==null)mattes=new Dictionary<string,int[]>();
+        }
+        int[] spec;
+        var bounds=new Rectangle(Point.Empty,source.Size);
+        if(!mattes.TryGetValue(key,out spec)||spec==null||spec.Length!=3||
+           spec[0]!=source.Width||spec[1]!=source.Height||spec[2]<=0||spec[2]>=246)
+            return source.Clone(bounds,PixelFormat.Format32bppPArgb);
+        var image=new Bitmap(source.Width,source.Height,PixelFormat.Format32bppPArgb);
+        try{
+            using(var g=Graphics.FromImage(image))
+            using(var attr=new ImageAttributes()){
+                var matrix=new ColorMatrix();
+                // The painted interiors in these frames reach 246–254, not always 255.
+                matrix.Matrix33=255f/(246-spec[2]);
+                matrix.Matrix43=-spec[2]/(246f-spec[2]);
+                attr.SetColorMatrix(matrix);
+                g.DrawImage(source,bounds,0,0,bounds.Width,bounds.Height,GraphicsUnit.Pixel,attr);
+            }
+            return image;
+        }catch{image.Dispose();throw;}
+    }
     private Bitmap Load(string id,string rel){
         if(String.IsNullOrEmpty(rel)||!rel.EndsWith(".png",StringComparison.OrdinalIgnoreCase)||rel.Length>200||rel.Contains("..")||rel.Contains(":")||Path.IsPathRooted(rel))return null;
         string folder=Path.Combine(root,id),file=Path.Combine(folder,rel);
@@ -149,7 +179,11 @@ internal sealed partial class Characters {
                 if(stream.Length>8388608||stream.Read(head,0,24)!=24||head[0]!=137||head[1]!=80||head[2]!=78||head[3]!=71)return null;
                 for(int i=16;i<=20;i+=4)if(head[i]!=0||head[i+1]!=0||head[i+2]*256+head[i+3]>1024)return null;
                 stream.Position=0;
-                using(var temp=new Bitmap(stream))bmp=new Bitmap(temp);
+                using(var temp=new Bitmap(stream)){
+                    var path=rel.Replace('\\','/');
+                    bmp=path.StartsWith("motion/",StringComparison.Ordinal)
+                        ?Sprite(temp,id+"/"+path.Substring(0,path.LastIndexOf('/'))):new Bitmap(temp);
+                }
             }
             bytes+=bmp.Width*bmp.Height*4;
         }catch{bmp=null;}
@@ -214,6 +248,7 @@ internal sealed partial class Characters {
         }else if(pack.bindings!=null&&pack.bindings.ContainsKey(key)){
             target=pack.bindings[key];
         }
+        if(pet.signalClip>0&&key==pet.action&&mode!="quiet")target="emote0"+pet.signalClip;
         if(key=="busy"&&mode!="quiet"&&pet.status=="work"){
             string pose=DeskHelpers.UpgradePose(pet.id,pet.active>0?pet.active:pet.count);
             var intro=GetClip(pack,pose);
@@ -231,6 +266,7 @@ internal sealed partial class Characters {
             state.nextBreak=now+(mode=="playful"?random.Next(3500,7500):random.Next(9500,15500));
             return null;
         }
+        if(pet.signalClip>0&&key==pet.action)elapsed=elapsed*2/3;
         return duration==0?null:Load(pet.id,clip.At(elapsed,duration));
     }
     private bool Packed(Graphics g,Pack pack,Pet p,string action,long ms,double stride=-1){
@@ -434,15 +470,70 @@ internal sealed partial class Characters {
             Shape(g,Color.FromArgb(255,199,65),new Point(-18,4),new Point(-23,-18),new Point(-10,-10),new Point(0,-24),new Point(10,-10),new Point(23,-18),new Point(18,4));
             Dot(g,Color.White,-3,-10,6,6);g.Restore(state);
     }
+    // Draw the status in the space beside the hair, below the speech balloon.
+    // Use the same local animation clock as the desk so pausing freezes both.
+    private Bitmap ScoutPose(Pet p,long elapsed){
+        var pack=Get(p.id);
+        foreach(var cue in p.scout){
+            if(elapsed<cue[0]){
+                var clip=GetClip(pack,"emote0"+cue[1]);
+                if(clip==null||clip.frames==null||clip.frames.Length<cue[2])return null;
+                return Load(p.id,clip.frames[cue[2]-1]);
+            }
+            elapsed-=cue[0];
+        }
+        return null;
+    }
+    private static void DrawSignal(Graphics g,string action,long ms,bool scout){
+        if(action!="thinking"&&action!="reconnect"&&action!="error")return;
+        bool thought=action=="thinking",retry=action=="reconnect";
+        Color accent=scout?Color.FromArgb(125,83,172):thought?Color.FromArgb(132,98,231):retry?Color.FromArgb(31,154,198):Color.FromArgb(227,83,110);
+        var save=g.Save();
+        g.TranslateTransform(scout?29:162,(scout?81:89)+2*(float)Math.Sin(ms/410.0));
+        if(!thought)g.RotateTransform(retry?0:(float)Math.Sin(ms/114.0)*7);
+        using(var paper=new SolidBrush(Color.FromArgb(246,255,255,255)))
+        using(var rim=new Pen(Color.FromArgb(145,accent),1.4f))
+        using(var pen=new Pen(accent,2.6f))
+        using(var paint=new SolidBrush(accent)){
+            pen.StartCap=pen.EndCap=LineCap.Round;
+            var bounds=new RectangleF(thought?-17:-14,-13,thought?34:28,26);
+            if(scout)rim.Color=Color.FromArgb(236,177,76);
+            g.FillEllipse(paper,bounds);g.DrawEllipse(rim,bounds);
+            if(thought){
+                g.FillEllipse(paper,-17,9,7,6);g.FillEllipse(paper,-21,16,4,4);
+                for(int j=0;j<3;j++){
+                    float lift=Math.Max(0,(float)Math.Sin(ms/208.0-j*1.1));
+                    g.FillEllipse(paint,-10+j*8,-1-4*lift,4.6f,4.6f);
+                }
+            }else if(retry){
+                if(scout)Shine(g,0,6,4.7f,Color.DarkOrange);
+                else g.FillEllipse(paint,-2,4,4,4);
+                for(int j=0;j<2;j++){
+                    int r=8+5*j;
+                    pen.Color=Color.FromArgb(65+(int)(190*(.5+.5*Math.Sin(ms/205.0-j*1.35))),accent);
+                    g.DrawArc(pen,-r,6-r,2*r,2*r,226,88);
+                }
+            }else{
+                g.DrawLine(pen,0,-7,0,1);g.FillEllipse(paint,-1.8f,4,3.6f,3.6f);
+                g.DrawLine(pen,12,-12,16,-18);g.DrawLine(pen,16,-8,21,-10);
+            }
+        }
+        g.Restore(save);
+    }
     internal bool Draw(Graphics g,Pet p,string action,bool crown,long ms,string mode="normal",PetWalk gait=null,Tap tap=null,long wall=0){
         var pack=Get(p.id);
+        if(wall==0)wall=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        bool scout=p.scout!=null&&action=="reconnect";
+        long flight=scout&&mode!="quiet"?Math.Max(0,wall-p.signalAt)%6000:-1;
         if(p.level>0&&tap==null&&gait==null&&action!="drag"&&action!="land"&&
-           action!="handoff"&&action!="receive"&&action!="highfive"&&action!="error"&&action!="stop"&&
-           DrawShift(g,p,ms,wall==0?DateTimeOffset.UtcNow.ToUnixTimeMilliseconds():wall,mode=="quiet")){
+           action!="handoff"&&action!="receive"&&action!="highfive"&&action!="stop"&&
+           DrawShift(g,p,ms,wall,mode=="quiet",flight:flight)){
             if(crown)DrawCrown(g,pack);
+            DrawSignal(g,action,mode=="quiet"?0:ms,scout);
             return true;
         }
-        var pose=tap==null?Motion(pack,p,action,ms,mode):TapPose(pack,p,tap,ms);
+        var pose=flight>=0?ScoutPose(p,flight):null;
+        if(pose==null)pose=tap==null?Motion(pack,p,action,ms,mode):TapPose(pack,p,tap,ms);
         bool moving=action=="walk"&&gait!=null;
         bool seated=tap==null&&!moving&&(p.status=="work"||p.status=="wait");
         int level=seated&&DeskHelpers.Supports(p.id)?Math.Max(1,Math.Min(4,p.level>0?p.level:p.count)):0;
@@ -478,10 +569,11 @@ internal sealed partial class Characters {
             bool active=p.status=="work"&&mode!="quiet";
             if(level>1)companions.Devices(g,p.id,level);
             Workstation(g,p,Anchor(pack,"desk",100,195),ms,active);
-            if(level>0)companions.Front(g,p.id,level,ms,active);
+            if(level>0)companions.Front(g,p.id,level,ms,active,flight);
         }
         if(crown)DrawCrown(g,pack);
-        string mark=tap!=null?"":action=="error"?"!":p.status=="wait"?"?":action=="sleep"?"z":action=="highfive"?"★":"";
+        DrawSignal(g,action,mode=="quiet"?0:ms,scout);
+        string mark=tap!=null?"":p.status=="wait"?"?":action=="sleep"?"z":action=="highfive"?"★":"";
         if(mark!="")using(var f=new Font("Segoe UI",26,FontStyle.Bold,GraphicsUnit.Pixel))g.DrawString(mark,f,Brushes.DarkOrange,153,77);
         return pose!=null;
     }
@@ -505,7 +597,7 @@ internal sealed partial class Characters {
         try{
             using(var sheet=new Bitmap(path)){
                 if(sheet.Width!=1664||sheet.Height!=240*((v.duet.times.Length+3)/4))return false;
-                duetSheet=sheet.Clone(new Rectangle(Point.Empty,sheet.Size),PixelFormat.Format32bppPArgb);
+                duetSheet=Sprite(sheet,"duet-"+key);
             }
         }catch(ArgumentException){}catch(IOException){}catch(UnauthorizedAccessException){}catch(OutOfMemoryException){}
         return duetSheet!=null;

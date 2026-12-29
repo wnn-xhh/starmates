@@ -129,3 +129,23 @@ test('Antigravity can use the selected model without generator or billing metada
     assert.equal(latest.at,1790000065000);
   }finally{db.close();}
 });
+
+test('Antigravity closes a long generation when step and executor finish in separate commits',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-thinking-'));
+  const db=new DatabaseSync(path.join(dir,'thinking.db'));
+  db.exec('PRAGMA journal_mode=WAL;CREATE TABLE steps(idx INTEGER PRIMARY KEY,status INTEGER,metadata BLOB);CREATE TABLE executor_metadata(idx INTEGER PRIMARY KEY,data BLOB)');
+  const events=[];
+  const stop=watchAntigravity(e=>events.push(e),[dir]);
+  t.after(async()=>{stop();db.close();await fs.rm(dir,{force:true,recursive:true});});
+  // A restored live step still has its original start timestamp at completion.
+  const at=Date.now()-75000;
+  db.prepare('INSERT INTO steps VALUES(1,8,?)').run(message({1:message({1:Math.floor(at/1000)}),11:1557}));
+  for(let i=0;i<110&&!events.length;i++)await delay(50);
+  assert.equal(events[0]?.running,true);
+  db.exec('UPDATE steps SET status=3 WHERE idx=1');
+  await delay(350);
+  db.prepare('INSERT INTO executor_metadata VALUES(1,?)').run(message({1:4,3:1}));
+  for(let i=0;i<110&&events.length===1;i++)await delay(50);
+  assert.deepEqual(events.map(e=>e.kind),['activity','done']);
+  assert.equal(events[0].key,events[1].key);
+});

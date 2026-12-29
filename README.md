@@ -4,9 +4,15 @@
 
 ![我的工位里，DeepSeek 在海边窗前向你打招呼](docs/screenshots/overview.png)
 
-**[下载 Windows 安装包](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Setup-2.2.0-windows-x64.exe)** · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.2.0/StarMates-Setup-2.2.0-windows-x64.exe) · [更新说明](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v2.2.0) · [桌宠使用指南](docs/deskmates.md)
+**[下载 Windows 安装包](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.1/StarMates-Setup-2.2.1-windows-x64.exe)** · [GitHub 备用](https://github.com/wnn-xhh/starmates/releases/download/v2.2.1/StarMates-Setup-2.2.1-windows-x64.exe) · [更新说明](https://gitee.com/LHao-XIA/tokenscope/releases/tag/v2.2.1) · [桌宠使用指南](docs/deskmates.md)
 
-适用于 Windows 10 / 11 64 位，当前版本 **2.2.0**。已安装 2.1.1 角色包的用户只需更新主程序。手动升级前请从系统托盘退出旧版。
+适用于 Windows 10 / 11 64 位，当前版本 **2.2.1**。已安装 2.1.1 或 2.2.0 角色包的用户只需更新主程序。手动升级前请从系统托盘退出旧版。
+
+## 2.2.1 更新
+
+- 修复部分动作周围的白边和灰雾。打开「偏好设置 → 桌面伙伴」，可以隐藏脚下的名称，保留多任务和等待提示。
+- 伙伴长时间思考时会继续留在工位。思考、重连和报错都有对应的动作和台词，白龙还会派幼龙出去探路。
+- 「今天的小记」增加了调用次数、估算思考时长和报错次数。点卡片就能查看今天或近 7 天的排行。
 
 ## 初次见面
 
@@ -44,7 +50,7 @@ DeepSeek 闻到了黄油味，Claude 会让她提前茶歇吗？选好主角和�
 
 已有 ZIP 文件时，在「角色素材包」卡片里展开手动导入，选择文件或把它拖进卡片。可以同时导入两个包，无需解压或重启。使用自定义角色前请先备份同名文件夹。
 
-[角色包目录和自定义动作](docs/deskmates.md#可选的本地角色包) · [源码启动与 Windows 打包](docs/windows.md) · [GitHub 发行页](https://github.com/wnn-xhh/starmates/releases/tag/v2.2.0) · [安装包 SHA-256](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.0/StarMates-Setup-2.2.0-windows-x64.exe.sha256)
+[角色包目录和自定义动作](docs/deskmates.md#可选的本地角色包) · [源码启动与 Windows 打包](docs/windows.md) · [GitHub 发行页](https://github.com/wnn-xhh/starmates/releases/tag/v2.2.1) · [安装包 SHA-256](https://gitee.com/LHao-XIA/tokenscope/releases/download/v2.2.1/StarMates-Setup-2.2.1-windows-x64.exe.sha256)
 
 ## 原画与角色设计致谢
 

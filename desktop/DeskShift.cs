@@ -51,14 +51,7 @@ internal sealed partial class Characters {
         try{
             using(var source=new Bitmap(file)){
                 if(key=="gestures-1"&&source.Width==1448&&source.Height==1086){
-                    // Neutralise translucent colour outside the ink before caching this sheet.
-                    image=new Bitmap(source.Width,source.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                    using(var graphics=Graphics.FromImage(image))
-                    using(var attr=new System.Drawing.Imaging.ImageAttributes()){
-                        var matrix=new System.Drawing.Imaging.ColorMatrix();
-                        matrix.Matrix33=1.38f;matrix.Matrix43=-.38f;attr.SetColorMatrix(matrix);
-                        graphics.DrawImage(source,new Rectangle(Point.Empty,source.Size),0,0,source.Width,source.Height,GraphicsUnit.Pixel,attr);
-                    }
+                    image=Sprite(source,"office-"+key);
                 }else if(source.Width<=(key=="gestures-3"?1774:1536)&&source.Height<=1500)
                     image=source.Clone(new Rectangle(0,0,source.Width,source.Height),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             }
@@ -419,7 +412,7 @@ internal sealed partial class Characters {
         }
         Layer(g,fadeLayer,new Rectangle(0,0,400,460),new RectangleF(0,(background?-6:9)*fade,200,230),1-fade);
     }
-    bool DrawShift(Graphics g,Pet p,long ms,long now,bool quiet,bool empty=false){
+    bool DrawShift(Graphics g,Pet p,long ms,long now,bool quiet,bool empty=false,long flight=-1){
         int i=Array.IndexOf(Roles,p.id);
         if(i<0||Get(p.id)==null||p.desk==null||p.desk.Length!=2||p.level<1||p.level>4)return false;
         var layout=GetLayout(p.id);
@@ -446,7 +439,19 @@ internal sealed partial class Characters {
         g.SetClip(new Rectangle(0,0,200,off>0?230:202),CombineMode.Intersect);
         if(!empty&&t<0){
             int clip=active&&t0<1.14f?WorkClips[i,level-1]:0;
-            Acting(g,p,clip,t0,work?"type_normal":"wait",ms,clip==0?0:2*Bell(t0,0,1.12f),cached);
+            var captain=active&&flight>=0?ScoutPose(p,flight):null;
+            if(captain!=null){
+                float age=flight/1000f;
+                float lift=2.6f*Bell(age,.1f,1.38f)+1.4f*Bell(age,1.5f,4.85f);
+                Layer(g,captain,new Rectangle(0,0,captain.Width,captain.Height),new RectangleF(20,61-lift,160,160),1);
+            }else if(active&&p.signalClip>0){
+                // Play the member's own reaction once, pause to ponder, then
+                // try again. No continuous fast emote loop during long requests.
+                bool retry=p.action=="reconnect",error=p.action=="error";
+                float age=(float)(Math.Max(0,now-p.signalAt)% (retry?4200:6800))/1000f;
+                float lift=error?5*Bell(age,0,.52f):2*Bell(age,0,1.6f);
+                Acting(g,p,age<1.8f?p.signalClip:0,age*.68f,"wait",ms,lift,age<1.8f?null:cached);
+            }else Acting(g,p,clip,t0,work?"type_normal":"wait",ms,clip==0?0:2*Bell(t0,0,1.12f),cached);
         }else if(!empty&&!drawn){
             Acting(g,p,0,0,"idle",clock,0);
         }else if(!empty&&!nap)DrawFinish(g,frame);
@@ -469,7 +474,7 @@ internal sealed partial class Characters {
             var m=g.Save();
             g.SetClip(new Rectangle(0,0,200,229),CombineMode.Intersect);
             g.TranslateTransform(0,off*60);
-            companions.Front(g,p.id,level,clock,active||(!quiet&&t>=0));
+            companions.Front(g,p.id,level,clock,active||(!quiet&&t>=0),flight);
             g.Restore(m);
         }
         return true;

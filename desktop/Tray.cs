@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -14,6 +15,7 @@ using Microsoft.Win32;
 #pragma warning disable 0649 // Public fields populated by JavaScriptSerializer
 internal class PetConfig {
     public bool enabled, dialogue, crowns, pass, fullScreen, paused, powerSave;
+    public bool showNames=true;
     public bool facilities=true,recordBonds=true;
     public string visits="normal";
     public int size, opacity;
@@ -25,6 +27,9 @@ internal class Pet {
     public int[] desk;
     public int count, active, waiting, level, round, item, minutes;
     public string phase;
+    public int signalClip;
+    public int[][] scout;
+    public long signalAt;
     public long changed, finished, leave;
     public long serial, tokens, until;
 }
@@ -85,6 +90,7 @@ internal sealed class TrayApplicationContext : ApplicationContext {
     }
     private MouseButtons lastButtons;
     private Task visibilityUpdate=Task.CompletedTask;
+    private Task networkUpdate=Task.CompletedTask;
     private HttpClient client;
     private CancellationTokenSource cancel;
     private Uri endpoint;
@@ -128,7 +134,20 @@ internal sealed class TrayApplicationContext : ApplicationContext {
             if(sleeping==suspend)return;
             sleeping=suspend;Connect();
         };
+        try{NetworkChange.NetworkAvailabilityChanged+=NetworkChanged;}
+        catch(NetworkInformationException){ /* Tool-provided retry events remain available. */ }
         dashboard.Show();
+    }
+    private void NetworkChanged(object sender,NetworkAvailabilityEventArgs e){
+        try{
+            dashboard.BeginInvoke((Action)delegate{
+                if(!stopped&&client!=null)networkUpdate=ReportNetwork(client,networkUpdate,e.IsAvailable);
+            });
+        }catch(InvalidOperationException){ /* Window closing or not yet created. */ }
+    }
+    private async Task ReportNetwork(HttpClient source,Task previous,bool online){
+        await previous;
+        if(!stopped&&source==client)await Post("network","online",online);
     }
     private void Connect(){
         if(stopped)return;
@@ -147,6 +166,8 @@ internal sealed class TrayApplicationContext : ApplicationContext {
         }
         client=new HttpClient(new HttpClientHandler{UseProxy=false}){BaseAddress=endpoint,Timeout=TimeSpan.FromSeconds(15)};
         cancel=new CancellationTokenSource();
+        try{networkUpdate=ReportNetwork(client,Task.CompletedTask,NetworkInterface.GetIsNetworkAvailable());}
+        catch(NetworkInformationException){networkUpdate=Task.CompletedTask;}
         Listen(client,cancel.Token);
     }
     private void Toggle(){hidden=!hidden;pets.RefreshVisibility(hidden);}
@@ -280,6 +301,7 @@ internal sealed class TrayApplicationContext : ApplicationContext {
             Item(opts.DropDownItems,"记录伙伴关系",s.recordBonds,()=>Change("recordBonds",!s.recordBonds)).Name="recordBonds";
             Item(opts.DropDownItems,"省电模式",s.powerSave,()=>Change("powerSave",!s.powerSave));
             Item(opts.DropDownItems,"互动时摆出公共设施",s.facilities,()=>Change("facilities",!s.facilities));
+            Item(opts.DropDownItems,"显示桌宠名称",s.showNames,()=>Change("showNames",!s.showNames)).Name="showNames";
             Item(opts.DropDownItems,"显示台词",s.dialogue,()=>Change("dialogue",!s.dialogue));
             Item(opts.DropDownItems,"显示皇冠",s.crowns,()=>Change("crowns",!s.crowns));
             Item(opts.DropDownItems,"鼠标穿透",s.pass,()=>Change("pass",!s.pass));
@@ -312,6 +334,7 @@ internal sealed class TrayApplicationContext : ApplicationContext {
     }
     private void Stop(){
         if(stopped)return;
+        NetworkChange.NetworkAvailabilityChanged-=NetworkChanged;
         stopped=true;EndConnection();
         tray.Visible=false;tray.Dispose();
     }

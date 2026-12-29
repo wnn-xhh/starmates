@@ -2,19 +2,27 @@ import {createAlbum} from './album.js';
 import {paginate} from './paging.js';
 import {moments,pairing,encounter} from './pairs.js';
 import {cast,handheld} from './duets.js';
-import {members,profiles,workstations,family,dayKey,leaderboard} from './members.js';
+import {members,profiles,workstations,family,dayKey,leaderboard,journalTotals} from './members.js';
 import {short,escapeText as esc} from './charts.js';
 import {icon} from './icons.js';
-import {reactionPlayer,playPartner} from './reactions.js';
+import {reactionPlayer,playPartner,spriteFrame} from './reactions.js';
 import {showcaseData,createShowcaseStage,renderPropThumb,renderFinishThumb,workClipInfo} from './showcase.js';
 const $=s=>document.querySelector(s);
 const ids=Object.keys(members);
 const options=(items,selected)=>Object.entries(items).map(([v,k])=>`<option value="${v}" ${v===selected?'selected':''}>${k}</option>`).join('');
 const memberOptions=id=>options(Object.fromEntries(ids.map(k=>[k,members[k][0]])),id);
 const actions={start:'开工',busy:'多任务',join:'并肩工作',handoff:'交接文件',tea:'一起喝茶',snack:'分享点心',print:'核对打印稿',highfive:'击掌庆祝',wait:'等待',done:'收工',stop:'中断',error:'遇到错误',crown:'夺冠',sleep:'打盹'};
+Object.assign(actions,{thinking:'思考中',reconnect:'重新连线'});
 const roles={work:'工作中',idle:'休息中',wait:'等待中',sleep:'打盹中'};
 const pauses={tea:'喝茶',read:'阅读',snack:'吃点心',stretch:'伸懒腰',recent:'新增用量',receive:'接手'};
-const metrics={tokens:'总用量',requests:'使用次数',cost:'费用估算',duration:'工作时长（估算）'};
+const metrics={tokens:'总用量',requests:'调用次数',thinking:'思考时长（估算）',errors:'报错次数',cost:'费用估算',duration:'工作时长（估算）'};
+const rankTips={
+  requests:'每次模型请求算一次帮忙，一条对话可能有多次调用。',
+  thinking:'按收到请求、工具返回和推理信号到开始回答或执行工具的时间估算。同一伙伴重叠时段只算一次，等待和重连不计入。',
+  errors:'只记录开启检测后收到的任务失败。取消、重连和预演不计入。报错榜不颁发皇冠。',
+  duration:'从启用检测后开始估算，同角色重叠时段只计一次。',
+  cost:'只计算有单价的部分，实际费用请查看账单。'
+};
 const periods={today:'今天',yesterday:'昨天',recent:'近 7 天',week:'本周',month:'本月',all:'全部历史',custom:'自定义'};
 function interval(range,start,end){
   const a=new Date();a.setHours(0,0,0,0);
@@ -72,6 +80,7 @@ async function post(path,value){
   return res.json();
 }
 function duration(ms){
+  if(ms>0&&ms<1000)return '不到 1 秒';
   const sec=Math.floor((ms||0)/1000);
   return sec<60?sec+' 秒':sec<3600?Math.floor(sec/60)+' 分钟':Math.floor(sec/3600)+' 小时 '+Math.floor(sec%3600/60)+' 分';
 }
@@ -81,7 +90,7 @@ const PACK_DOWNLOADS=[
 ];
 function mb(bytes){return (bytes/1048576).toFixed(1)+' MB';}
 function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
-  let state,config,lastHome,desktop,installed={},stats={},online=false,packsVersion=1;
+  let state,config,lastHome,desktop,installed={},stats={},insights={},online=false,packsVersion=1;
   let timingDefaults,settingsRead=0,settingsVersion=0,saveQueue=Promise.resolve(),saveNote='调整后自动保存';
   const pending=new Map();
   function preferencesView(){
@@ -381,13 +390,17 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
   }
   function value(row){
     if(metric==='cost')return row.cost==null?'待定价':money(row.cost)+(row.partial?' · 部分':'');
-    if(metric==='duration')return duration(row.duration);
-    return row[metric].toLocaleString('zh-CN')+(metric==='requests'?' 次':'');
+    if(metric==='duration'||metric==='thinking')return duration(row[metric]);
+    return row[metric].toLocaleString('zh-CN')+(['requests','errors'].includes(metric)?' 次':'');
   }
   function ranking(){
     const [from,until]=interval(period,start,end);
     const list=leaderboard(records(),config?.mapping,from,until,period==='today'?state?.today?.find(r=>r.id!=='intern')?.id:'',estimate).list;
     const rows=new Map(list.map(row=>[row.id,row]));
+    const journal=metric==='thinking'||metric==='errors';
+    if(journal)for(const entry of journalTotals(insights,from,until)){
+      rows.set(entry.id,{tokens:0,requests:0,...rows.get(entry.id),...entry});
+    }
     for(const [date,totals] of Object.entries(stats)){
       const at=+new Date(date+'T00:00:00');
       if(at<from||at>=until)continue;
@@ -398,22 +411,22 @@ function mountOffice({render,route,estimate,money,records,reload,toast=()=>{}}){
         if(row)row.duration=(row.duration||0)+ms;
       }
     }
-    const sorted=[...rows.values()].filter(r=>metric!=='duration'||r.duration).sort((a,b)=>(b[metric]??-1)-(a[metric]??-1));
+    const sorted=[...rows.values()].filter(r=>!(journal||metric==='duration')||r[metric]>0).sort((a,b)=>(b[metric]??-1)-(a[metric]??-1));
     const page=paginate('ranking',sorted,[metric,period,start,end],8);
     const winners=sorted.filter(r=>r[metric]!=null&&r[metric]>0).slice(0,3);
-    const note=metric==='duration'?'从启用检测后开始估算，同角色重叠时段只计一次。':metric==='cost'?'只计算有单价的部分，实际费用请查看账单。':'今天用量最高的 AI 伙伴会戴上皇冠，实习生不参与。';
+    const note=rankTips[metric]||'今天用量最高的 AI 伙伴会戴上皇冠，实习生不参与。';
     return `<article class="panel awards"><div class="award-controls">
       <select id="rank-metric" aria-label="榜单指标">${options(metrics,metric)}</select>
       <select id="rank-period" aria-label="榜单日期">${options(periods,period)}</select>
       ${period==='custom'?`<input type="date" aria-label="起始日期" id="rank-from" value="${start}"><input type="date" aria-label="结束日期" id="rank-until" value="${end}">`:''}
       ${toggle()}</div>
       ${from>=until?'<p class="empty">结束日期不能早于开始日期。</p>':winners.length?podium(winners,value,false):'<p class="empty">所选时段暂无可排名的记录。</p>'}
-      <div class="table-scroll"><table><thead><tr><th>排名 / 成员</th><th>${metrics[metric]}</th>${metric!=='requests'?'<th>使用次数</th>':''}${metric!=='tokens'?'<th>总用量</th>':''}</tr></thead><tbody>
+      <div class="table-scroll"><table><thead><tr><th>排名 / 成员</th><th>${metrics[metric]}</th>${metric!=='requests'?'<th>调用次数</th>':''}${metric!=='tokens'?'<th>总用量</th>':''}</tr></thead><tbody>
       ${page.rows.map((r,i)=>`<tr><td>${memberButton(r.id,`<span class="rank-dot">${r[metric]>0?page.offset+i+1:'—'}</span>${members[r.id][0]}`)}</td><td class="strong">${value(r)}</td>${metric!=='requests'?`<td>${r.requests.toLocaleString()}</td>`:''}${metric!=='tokens'?`<td>${r.tokens.toLocaleString()}</td>`:''}</tr>`).join('')}</tbody></table></div>
       ${page.controls}<p class="rank-note">${note}</p></article>`;
   }
   function workload(p){
-    return [p.active?'工作 '+p.active:'',p.waiting?'等待 '+p.waiting:''].filter(Boolean).join(' · ')||roles[p.status];
+    return [p.active?(p.signalClip?actions[p.action]:'工作')+' '+p.active:'',p.waiting?'等待 '+p.waiting:''].filter(Boolean).join(' · ')||roles[p.status];
   }
   function live(){
     if(!online)return '正在查看伙伴状态…';
@@ -453,7 +466,10 @@ const homePlayer=reactionPlayer($('#welcome'));
       minutes.add(Math.floor(r.at/60000));
     }
     const lead=[...counts].sort((a,b)=>b[1]-a[1])[0];
-    return {minutes:minutes.size,count:counts.size,leader:lead?members[lead[0]][0]:''};
+    const entries=journalTotals(insights,+start,+end);
+    const thinkingText=duration(entries.reduce((sum,r)=>sum+r.thinking,0)).replace(/小时|分钟|秒|分/g,unit=>`<em>${unit}</em>`);
+    const errors=entries.reduce((sum,r)=>sum+r.errors,0);
+    return {minutes:minutes.size,count:counts.size,leader:lead?members[lead[0]][0]:'',thinkingText,errors};
   }
   const editor=$('#pet-editor');
   let lastCast='';
@@ -484,7 +500,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     editor.innerHTML=`<div class="line"><h2>${icon('paw')}桌面上的伙伴</h2>
       <button class="icon-button" data-close-editor aria-label="关闭桌宠编辑">${icon('close')}</button></div>
       <div class="cast" aria-live="polite"></div>
-      <div class="edit-toggles">${toggle('enabled','显示桌宠')}${toggle('dialogue','台词气泡')}${toggle('paused','暂停动画')}</div>
+      <div class="edit-toggles">${toggle('enabled','显示桌宠')}${toggle('showNames','显示桌宠名称')}${toggle('dialogue','台词气泡')}${toggle('paused','暂停动画')}</div>
       <section class="dm-settings">
         <label>空闲时显示<select data-pref="idlePetCount"><option value="1">1 位</option><option value="2">2 位</option></select></label>
         ${chooseIdle('idleFirst','第一位伙伴')}${chooseIdle('idleSecond','第二位伙伴')}
@@ -519,7 +535,7 @@ const homePlayer=reactionPlayer($('#welcome'));
   function podium(rows,format,compact){
     return `<div class="podium ${!compact&&!small?'tall':''}">${rows.map((r,i)=>{
       const id=r.id;
-      return memberButton(id,`<span class="doll">${!i&&id!=='intern'&&config?.crowns!==false?icon('crown'):''}${art(id,compact||small)}</span>
+      return memberButton(id,`<span class="doll">${!i&&id!=='intern'&&(compact||metric!=='errors')&&config?.crowns!==false?icon('crown'):''}${art(id,compact||small)}</span>
         <span class="step"><i>${i+1}</i><strong>${members[id][0]}</strong><small>${format(r)}</small></span>`,`win w${i+1}`);
     }).join('')}</div>`;
   }
@@ -536,7 +552,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     return `<section class="panel now" id="working"><div class="line"><h2><i class="pulse"></i>${label}${count&&online?`<em>${count}</em>`:''}</h2>${more('crew','全部伙伴')}</div>
       <div class="jobs">${(active.length?active:all).map(p=>memberButton(p.id,`
         <span class="face">${art(p.id,true)}</span><span><strong>${members[p.id][0]}</strong>
-        <small>${p.sources?.length?esc(p.sources.join('、'))+' · ':''}${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+workload(p):''}</small></span>
+        <small>${p.sources?.length?esc(p.sources.join('、'))+' · ':''}${esc(p.model||pauses[p.action]||actions[p.action]||roles[p.status]||'休息中')}${p.count?' · '+workload(p):p.signalClip&&p.model?' · '+actions[p.action]:''}</small></span>
         ${p.active?'<i class="beats"><i></i><i></i><i></i><i></i></i>':''}<time>${p.count?(p.minutes?'今日 '+p.minutes+' 分钟':roles[p.status]):'随时待命'}</time>`,'job')).join('')}
         ${online&&state.hiddenCount?`<a class="more" href="#settings">另有 ${state.hiddenCount} 位未显示，调整人数 ${icon('right')}</a>`:''}</div></section>`;
   }
@@ -623,6 +639,7 @@ const homePlayer=reactionPlayer($('#welcome'));
   }
   function afterRender(page){
     if(page==='settings'&&config)refreshPreferences();
+    if(page==='office')playSignal();
     if(page!=='showcase'){
       showcaseStage.stop();
       return;
@@ -654,10 +671,17 @@ const homePlayer=reactionPlayer($('#welcome'));
       <button data-perform aria-label="与 ${members[first][0]} 互动">${art(first,true)}<canvas role="img"></canvas></button></div>`;
   }
   const stagePlayer=reactionPlayer($('#content'));
+  function playSignal(){
+    const p=state?.demo&&state.pets[0];
+    if(!p?.signalClip||!$('#stage .signal-pose'))return;
+    stagePlayer.play(p.id,config?.dialogue!==false,!config?.paused,{
+      clip:String(p.signalClip).padStart(2,'0'),title:actions[p.action],line:p.line,scout:p.scout
+    });
+  }
   // The same clock drives both characters. Keep the existing stage available if
   // an atlas fails to load, and never restart the sequence on a live refresh.
-  document.addEventListener('load',event=>{
-    const sheet=event.target;
+  document.addEventListener('load',async event=>{
+    let sheet=event.target;
     if(sheet.matches?.('.visit .partner img[data-role]'))return playPartner(sheet,state?.meeting);
     if(!sheet.matches?.('.duet-sheet img'))return;
     const host=sheet.closest('[data-visit]'),m=state?.meeting;
@@ -665,6 +689,12 @@ const homePlayer=reactionPlayer($('#welcome'));
     const {times,reverse,until=5720}=m.duet;
     const rows=Math.ceil(times.length/4);
     if(sheet.naturalWidth!==1664||sheet.naturalHeight!==240*rows)return;
+    const cleaned=await spriteFrame(sheet,sheet.getAttribute('src').slice(0,-4));
+    if(!sheet.isConnected)return;
+    if(cleaned!==sheet){
+      sheet.replaceWith(cleaned);
+      sheet=cleaned;
+    }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     let last=-1;
     function tick(){
@@ -687,6 +717,7 @@ const homePlayer=reactionPlayer($('#welcome'));
   function switches(){
     return `<section class="panel options" id="office-form">${[
       ['enabled','桌面显示伙伴','让正在工作的伙伴出现在桌面上'],
+      ['showNames','显示桌宠名称','在伙伴脚下显示模型名称'],
       ['dialogue','台词气泡','点击桌宠时显示她想说的话'],
       ['crowns','今日皇冠','给用量第一的伙伴戴上小皇冠'],
       ['paused','暂停动画','让桌宠暂时停下动作']
@@ -715,6 +746,14 @@ const homePlayer=reactionPlayer($('#welcome'));
       return `<div class="stage-note"><span>场景预演中 · 不计入统计</span><span>${m.pairId?esc(pairing(m.from,m.to).name)+" · "+moments[m.scene]:actions[m.kind]}</span></div>
         <div class="actors visit ${fixed?'in-place':''}" data-kind="${m.kind}" data-visit="${m.start}">${actors.join('')}${sheet}${illustrated?'':prop}</div>`;
     }
+    const p=state.pets[0];
+    if(p?.signalClip)return `<div class="stage-note"><span>${live()}</span><span>${actions[p.action]}</span></div>
+      <div class="actors"><figure class="actor reaction signal-pose ${p.action}${p.scout?' captain':''}${s.paused?' paused':''}">
+        <q class="speech" role="status"></q>
+        ${memberButton(p.id,art(p.id,true)+'<canvas role="img"></canvas>')}
+        ${p.scout?'<span class="hatchling" aria-hidden="true"></span>':''}
+        <span class="signal-mark" aria-hidden="true">${p.action==='thinking'?'<i></i><i></i><i></i>':icon(p.action==='error'?'warning':'wifi')}</span>
+        <figcaption>${p.name} · ${actions[p.action]}</figcaption></figure></div>`;
     return `<div class="stage-note"><span>${live()}</span><span>${desktop?'桌面版':'浏览器预览'}</span></div><div class="actors">
       ${(state?.pets||[]).map(p=>`<figure class="actor ${p.status} ${p.action}">${p.line?`<q>${esc(p.line)}</q>`:''}
       ${p.id===state.crown?'<b class="award-star">♛</b>':''}${memberButton(p.id,art(p.id,true))}
@@ -767,6 +806,7 @@ const homePlayer=reactionPlayer($('#welcome'));
           <div class="pref-body">
             <div class="line"><h2>${icon('paw')}桌面伙伴</h2><small role="status" data-save-note>${saveNote}</small></div>
             ${toggle('enabled','显示桌宠')}
+            ${toggle('showNames','显示桌宠名称','关闭后隐藏脚下的名称，保留多任务和等待提示')}
             ${range('size','角色大小',50,150,5)}${range('opacity','不透明度',40,100,5)}
             ${select('area','活动范围',{taskbar:'沿任务栏走动',fixed:'固定位置',free:'自由走动'})}
             ${select('maxVisiblePets','最多同时显示',{2:'2 位',3:'3 位',4:'4 位',5:'5 位',6:'6 位'})}
@@ -832,6 +872,7 @@ const homePlayer=reactionPlayer($('#welcome'));
       scene.innerHTML=cast.map(id=>`<figure>${art(id,true)}<figcaption>${members[id][0]}</figcaption></figure>`).join('');
       scene.dataset.cast=key;
     }
+    for(const label of scene.querySelectorAll('figcaption'))label.hidden=!s.showNames;
     scene.style.setProperty('--pet-size',s.size/100);
     scene.style.opacity=s.opacity/100;
     $('[data-desk-state]').textContent=!desktop?'网页仅预览，桌宠在 Windows 桌面版显示。':
@@ -854,7 +895,7 @@ const homePlayer=reactionPlayer($('#welcome'));
       if(next!==lastStage){
         stagePlayer.stop();
         if(!!state?.demo===!!$('#stage .preview-pet'))render();
-        else {$('#stage').innerHTML=next;lastStage=next;}
+        else {$('#stage').innerHTML=next;lastStage=next;playSignal();}
       }
     }
     if(!config)return;
@@ -872,7 +913,7 @@ const homePlayer=reactionPlayer($('#welcome'));
       if(read!==settingsRead)return;
       // Preserve newer tray and editor changes when a slower metadata read finishes.
       if(config&&version!==settingsVersion)data.settings={...data.settings,...config};
-      ({settings:config,timingDefaults,stats,desktop,installed}=data);
+      ({settings:config,timingDefaults,stats,insights={},desktop,installed}=data);
       if(data.packsVersion)packsVersion=data.packsVersion;
       if('packJob' in data)packJob=data.packJob;
       render();
@@ -882,6 +923,7 @@ const homePlayer=reactionPlayer($('#welcome'));
   stream.onmessage=e=>{
     const data=JSON.parse(e.data);
     const changed=JSON.stringify(state?.today)!==JSON.stringify(data.today);
+    const journalChanged=state&&data.journalRevision!==state.journalRevision;
     const packChanged=data.packsVersion&&data.packsVersion!==packsVersion;
     const prevJob=packJob;
     if('packJob' in data)packJob=data.packJob;
@@ -902,6 +944,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     update();
     if(changed&&route()==='ranking'&&!document.hidden)reload();
+    if(journalChanged&&!document.hidden&&(route()==='overview'||route()==='ranking'&&['thinking','errors'].includes(metric)))sync();
   };
   stream.onerror=()=>{online=false;update();};
   document.addEventListener('input',e=>{
@@ -987,7 +1030,7 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     if(e.target.closest('[data-board]')){
       period=e.target.closest('[data-board]').dataset.board==='7'?'recent':'today';
-      metric='tokens';
+      metric=e.target.closest('[data-board]').dataset.metric||'tokens';
     }
     const btn=e.target.closest('button');
     if(!btn)return;
@@ -1112,7 +1155,10 @@ const homePlayer=reactionPlayer($('#welcome'));
     }
     catch{$('#status').textContent='归属没有保存，请重试。';}
   });
-  window.addEventListener('hashchange',()=>{stagePlayer.stop();dialog.close();editor.close();if(['crew','ranking','office','settings'].includes(route()))sync();});
+  window.addEventListener('hashchange',()=>{stagePlayer.stop();dialog.close();editor.close();if(['overview','crew','ranking','office','settings'].includes(route()))sync();});
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden&&['overview','ranking'].includes(route()))sync();
+  });
   setInterval(()=>{if(!document.hidden&&route()==='ranking'&&metric==='duration')sync();},15000);
   sync();
   return {

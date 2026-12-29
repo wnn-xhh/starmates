@@ -1,4 +1,8 @@
 const shapes = {
+  warning:'<path d="M12 5v9"/><circle cx="12" cy="18.5" r="1" fill="currentColor"/>',
+  wifi:'<path d="M2 9Q12 0 22 9"/><path d="M5.5 13q6.5-6 13 0"/><path d="M9 17q3-3 6 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/>',
+  idea:'<path d="M9 17v-1c0-2-4-3-4-8a7 7 0 0 1 14 0c0 5-4 6-4 8v1zM10 21h4m-2-4v-6m-2-2 2 2 2-2"/>',
+  rain:'<path d="M6 15a4 4 0 1 1 .5-8A6 6 0 0 1 18 9a3 3 0 1 1 0 6M9 15l-2 4m7-4-3 6m7-3-1 2"/>',
   home:'<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z"/>',
   book:'<path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14M6 9h2m-2 4h2"/>',
   paw:'<ellipse cx="5" cy="9.5" rx="1.9" ry="2.6" transform="rotate(-29 5 10)"/><ellipse cx="19" cy="9.5" rx="1.9" ry="2.6" transform="rotate(29 19 10)"/><ellipse cx="9.3" cy="5.7" rx="1.7" ry="2.6"/><ellipse cx="14.8" cy="5.7" rx="1.7" ry="2.6"/><path d="M5 17c0-2 4-6 7-6s7 4 7 6c0 5-4 3-7 3s-7 2-7-3Z"/>',

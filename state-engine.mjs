@@ -2,8 +2,13 @@ import {encounter} from './public/pairs.js';
 import {Bonds} from './bonds.mjs';
 import {members,family,dayKey} from './public/members.js';
 import {duetFor,dialogue,performanceFor} from './public/duets.js';
+import {signalFor} from './public/reactions.js';
 
-export const defaults={enabled:true,dialogue:true,crowns:true,pass:false,fullScreen:true,paused:false,
+// A live turn can go silent while the provider reasons or runs a tool.
+// Bound that silence so a crashed client cannot keep working indefinitely.
+export const LIVE_SILENCE_MS=10*60_000;
+
+export const defaults={enabled:true,showNames:true,dialogue:true,crowns:true,pass:false,fullScreen:true,paused:false,
   facilities:true,visits:'normal',powerSave:false,recordBonds:true,
   mode:'normal',area:'taskbar',size:100,opacity:100,maxVisiblePets:4,idlePetCount:1,idleFirst:'',idleSecond:'',
   idleToWaitSec:15,waitToIdleSec:25,handoffWindowSec:30,doneToLeaveSec:45,minStaySec:20,mapping:{}};
@@ -85,10 +90,13 @@ function visit(request,from,to,now,level=1){
   return {kind,from,to,start:now,end:now+7600,lines,beats,...pair,...(duet?{duet}:{})};
 }
 export class Office {
-  constructor(settings={},stats={},random=Math.random,savedBonds={}){
+  constructor(settings={},stats={},random=Math.random,savedBonds={},insights={}){
     this.bonds=new Bonds(savedBonds);
     this.settings={...defaults,...settings};
     this.stats=stats;
+    this.insights=insights;
+    this.offline=false;
+    this.networkAt=0;
     this.random=random;
     this.tasks=new Map();
     this.desks=new Map();
@@ -163,7 +171,7 @@ export class Office {
     const m=this.meeting;
     if(m){
       const pair=pets.filter(p=>p.id===m.from||p.id===m.to);
-      const interrupted=pair.some(p=>['error','stop'].includes(p.action)||
+      const interrupted=pair.some(p=>['error','stop','reconnect'].includes(p.action)||
         (m.scene==='handoff'||m.scene==='farewell'?(p.id===m.from?p.count>0:!p.active):
          m.scene==='celebrate'?p.count>0:m.scene==='help'?!p.active:p.phase==='finishing'||p.phase==='rest'||p.status==='wait'));
       if(pair.length===2&&!interrupted&&now<m.end)return m;
@@ -171,7 +179,7 @@ export class Office {
     }
     if(!this.nextVisit)this.planVisit(now);
     if(now<this.nextVisit)return;
-    const available=pets.filter(p=>!p.action&&(p.active||(!p.level&&p.status==='idle')));
+    const available=pets.filter(p=>(!p.action||p.action==='thinking')&&(p.active||(!p.level&&p.status==='idle')));
     let selected,oldest=Infinity;
     for(const [i,a] of available.entries())for(const b of available.slice(i+1)){
       const last=this.pairHistory.get([a.id,b.id].sort().join('/'))||0;
@@ -182,6 +190,18 @@ export class Office {
     this.invite(['tea','snack','print','chat','chat','chat'][Math.floor(this.random()*6)],...selected,now);
     return this.meeting;
   }
+  network(online,now=Date.now()){
+    this.tick(now);
+    if(this.offline===!online)return;
+    this.offline=!online;
+    this.networkAt=now;
+  }
+  record(at,id,field,amount){
+    const day=this.insights[dayKey(at)]??={};
+    const row=day[id]??={thinking:0,errors:0};
+    row[field]+=amount;
+    this.insightsDirty=true;
+  }
   // Integrate elapsed evidence once per family. Never grant speculative future seconds.
   tick(now){
     this.bonds.tick(now);
@@ -190,9 +210,11 @@ export class Office {
       this.tasks.clear();this.desks.clear();this.ended.clear();this.effects.clear();this.residents.clear();this.finish=null;
       this.meeting=null;this.nextVisit=0;
     }
-    const spans=new Map(),known=new Map();
+    const spans=new Map(),known=new Map(),thinking=new Map();
     for(const [key,t] of this.tasks){
       const end=t.waitAt;
+      if(!this.offline&&!t.restored&&t.focus==='thinking'&&end>this.lastTick)
+        thinking.set(t.id,Math.max(thinking.get(t.id)||0,Math.min(now,end)));
       if(this.lastTick&&end>this.lastTick&&this.confirmed(t))
         known.set(t.id,Math.max(known.get(t.id)||0,Math.min(now,end)));
       if(this.lastTick&&end>this.lastTick)spans.set(t.id,Math.max(spans.get(t.id)||0,Math.min(now,end)));
@@ -208,6 +230,8 @@ export class Office {
         const midnight=new Date(start);midnight.setHours(24,0,0,0);
         const stop=Math.min(+midnight,end), day=this.stats[dayKey(start)]??={};
         day[id]=(day[id]||0)+stop-start;
+        const focusEnd=Math.min(stop,thinking.get(id)||0);
+        if(focusEnd>start)this.record(start,id,'thinking',focusEnd-start);
         this.dirty=true;
         start=stop;
       }
@@ -313,6 +337,7 @@ export class Office {
     }
     if(closing){
       this.tasks.delete(key);
+      if(kind==='error'&&!event.restored)this.record(now,id,'errors',1);
       if(terminal)this.ended.set(terminal,now+120000);
       if(old.turn)this.ended.set(JSON.stringify(['turn',key,old.turn]),now+120000);
       if(old.execution)this.ended.set(JSON.stringify(['run',old.execution]),now+120000);
@@ -322,14 +347,14 @@ export class Office {
         return;
       }
       if(this.meeting?.from===id||this.meeting?.to===id)this.cancelVisit(now);
-      const stay=now+this.settings.doneToLeaveSec*1000;
+      const stay=now+Math.max(kind==='error'?3500:0,this.settings.doneToLeaveSec*1000);
       this.residents.set(id,Math.max(old.start+this.settings.minStaySec*1000,stay));
       const d=this.desks.get(id);
       if(kind==='done'&&d&&stay>now&&!corrected){
         d.active=0;d.lowerAt=0;d.finished=now;
         d.leave=Math.min(stay,now+19400+Math.floor(this.random()*15001));
       }else this.desks.delete(id);
-      if(corrected){if(!this.count(id))this.forget(id);return;}
+      if(corrected&&kind!=='error'){if(!this.count(id))this.forget(id);return;}
       this.effect(id,kind,now,kind==='done'?closingLines[id]:'');
       if(kind==='done'){
         const confirmed=this.confirmed(old)&&old.waitAt>=now;
@@ -350,14 +375,19 @@ export class Office {
     }
     const previous=this.desks.get(id);
     const wasWorking=previous?.active||0, resuming=!!previous?.leave;
-    // Waiting for children is not processing. Keep the parent available for a resume.
-    const waitAt=waiting?now:now+1000*Math.max(this.settings.idleToWaitSec,running?120:0);
+    const newTurn=!!(old&&turn&&old.turn&&old.turn!==turn&&!mirrored);
+    // A usage record is weaker than an open generation. It must not shorten
+    // that turn's deadline, nor inherit it across a handover or an explicit wait.
+    const silence=running?(event.restored?120_000:LIVE_SILENCE_MS):0;
+    const waitAt=waiting?now:Math.max(now+1000*this.settings.idleToWaitSec,
+      now+silence,newTurn?0:old?.waitAt??0);
+    const focus=waiting?'':event.focus??(newTurn?'':old?.focus??'');
+    const focusAt=!newTurn&&old?.focus===focus?old.focusAt:now;
     const aliases=old?.aliases||new Set();
     aliases.add(alias);
     const sources=old?.sources||new Set();
     if(source)sources.add(source);
-    const newTurn=!!(old&&turn&&old.turn&&old.turn!==turn&&!mirrored);
-    this.tasks.set(key,{id,model,restored:!!event.restored,source:mirrored?old.source:source,at:now,waitAt,
+    this.tasks.set(key,{id,model,focus,focusAt,restored:!!event.restored,source:mirrored?old.source:source,at:now,waitAt,
       start:newTurn?now:old?.start??now,turn:mirrored?old.turn:turn||old?.turn,
       aliases,sources,execution:execution||(newTurn?undefined:old?.execution)});
     this.residents.set(id,Infinity);
@@ -437,11 +467,20 @@ export class Office {
       const desk=this.desks.get(id);
       const active=desk?.active||0,waiting=current.length-active;
       const phase=desk?.leave?(now<desk.finished?'visiting':now-desk.finished<4400?'finishing':'rest'):status;
+      const retry=current.find(t=>t.waitAt>now&&t.focus==='reconnect');
+      const thought=current.find(t=>t.waitAt>now&&t.focus==='thinking');
+      const offline=this.offline&&active>0;
+      const action=fx?.kind==='error'?'error':offline||retry?'reconnect':
+        thought&&(!fx||fx.kind==='start')?'thinking':fx?.kind||'';
+      const since=action==='reconnect'?(offline?this.networkAt:retry.focusAt):
+        action==='thinking'?Math.max(thought.focusAt,this.networkAt):fx?.since||0;
+      const signal=signalFor(id,action);
+      const line=signal?(now-since<3400?signal.line:''):fx?.line||'';
       return {id,count:current.length,active,waiting,status,sources,phase,
         level:desk?.level||0,round:desk?.round||0,item:desk?.item??0,changed:desk?.changed||0,
         finished:desk?.finished||0,leave:desk?.leave||0,model:/^[a-z0-9_+.:@/-]{1,100}$/i.test(model||'')?model:'',
-        action:fx?.kind||'',serial:fx?.serial||0,until:fx?.until||0,
-        line:cfg.dialogue&&cfg.mode!=='quiet'?fx?.line||'':''};
+        action,signalClip:signal?.clip||0,signalAt:signal?since:0,scout:signal?.scout,serial:fx?.serial||0,until:fx?.until||0,
+        line:cfg.dialogue&&cfg.mode!=='quiet'?line:''};
     });
     const meeting=this.visitsFor(pets,now);
     for(const p of pets)if(p.phase==="visiting"&&!meeting){
@@ -454,12 +493,13 @@ export class Office {
     return {pets,hiddenCount:ids.length-pets.length,...(meeting?{meeting}: {})};
   }
 }
-export const scenarios=['chat','help','farewell','celebrate','start','busy','join','handoff','tea','snack','print','done','error','stop','wait','sleep','crown','highfive'];
+export const scenarios=['chat','help','farewell','celebrate','start','thinking','reconnect','busy','join','handoff','tea','snack','print','done','error','stop','wait','sleep','crown','highfive'];
 export function preview(id,peer,scene,now,settings){
   if(!Object.hasOwn(members,id)||!Object.hasOwn(members,peer)||id===peer||!scenarios.includes(scene))throw Error('scene');
   const office=new Office({...settings,enabled:true,paused:false,visits:'normal',mode:'normal',mapping:{},minStaySec:20,doneToLeaveSec:45});
   const send=(key,kind,ms,model=key)=>office.event({key,kind,model},ms);
   send(id,'start',now-1000);
+  if(scene==='thinking'||scene==='reconnect')office.event({key:id,model:id,kind:'activity',focus:scene,running:true},now);
   if(scene==='busy')for(let i=1;i<4;i++)send(id+i,'start',now-500+i,id);
   if(['join','highfive','tea','snack','print','chat','help','farewell','celebrate'].includes(scene))send(peer,'start',now-500);
   if(['done','error','stop'].includes(scene))send(id,scene,now);

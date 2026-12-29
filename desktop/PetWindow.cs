@@ -445,7 +445,7 @@ internal sealed class PetWindow : Form {
                 if(tap!=null)speech=cfg.dialogue&&cfg.mode!="quiet"?tap.line:"";
                 else if(hover&&pendingId!=p.id&&show==null)speech=(!String.IsNullOrEmpty(p.model)?p.model:p.name)+" · "+(p.waiting>0?"工作 "+p.active+" · 等待 "+p.waiting:p.count+" 个任务")+"\n"+p.tokens.ToString("N0")+" Token · "+p.minutes+" 分钟";
                 if(scene.demo!=null&&tap==null&&!paired&&show==null)speech="预演  "+speech;
-                if(!String.IsNullOrEmpty(speech))Balloon(g,speech,tap!=null||visiting);
+                if(!String.IsNullOrEmpty(speech))Balloon(g,speech,tap!=null||visiting||p.scout!=null);
                 var body=g.Save();
                 float y=(float)(Math.Max(0,1-(now-entered)/400.0)*145);
                 if(action=="land")y-=(float)(Math.Abs(Math.Sin((landUntil-now)/500.0*Math.PI))*12);
@@ -462,8 +462,8 @@ internal sealed class PetWindow : Form {
                     if(art.Draw(g,p,action,scene.crown==p.id,frame,cfg.mode,strolling?gait:null,tap,wall)&&action!="sleep")fps=Math.Max(fps,30);
                 }
                 g.Restore(body);
-                string label=p.name+(p.waiting>0?(p.active>0?" ×"+p.active:"")+" 等待 "+p.waiting:p.count>1?" ×"+p.count:"")+(i==0&&scene.hiddenCount>0?"  +"+scene.hiddenCount:"");
-                Badge(g,label);
+                string label=BadgeText(p,cfg.showNames,i==0?scene.hiddenCount:0);
+                if(label.Length>0)Badge(g,label);
                 g.Restore(state);
             }
             if(show!=null){
@@ -494,6 +494,15 @@ internal sealed class PetWindow : Form {
             g.FillPath(brush,shape);g.DrawPath(pen,shape);
             g.DrawString(text,f,Brushes.MidnightBlue,new RectangleF(7,4,186,43),fmt);
         }
+    }
+    internal static string BadgeText(Pet p,bool showNames,int hiddenCount){
+        string label=showNames?p.name??"":"";
+        if(p.waiting>0){
+            if(p.active>0)label+=" ×"+p.active;
+            label+=" 等待 "+p.waiting;
+        }else if(p.count>1)label+=" ×"+p.count;
+        if(hiddenCount>0)label+="  +"+hiddenCount;
+        return label.TrimStart();
     }
     private static void Badge(Graphics g,string text){
         using(var f=new Font("Segoe UI",12,FontStyle.Bold,GraphicsUnit.Pixel))

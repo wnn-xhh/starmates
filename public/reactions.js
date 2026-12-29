@@ -124,6 +124,33 @@ export const reactions = {
 };
 
 
+// One-based clip numbers from each companion's own pack. The native player
+// and the theater use the same gesture and line for a given event.
+const signals={
+  gpt:     [[2,'再推一遍，就差最后一步。'],[1,'小龙，探路！咱们一个都不能少。'],[5,'这局失手了，记下这一招。']],
+  claude:  [[4,'容我再读一页。'],[2,'等信号回来，茶还温着。'],[6,'哎呀，先把手稿救回来！']],
+  deepseek:[[8,'让我潜下去想一想。'],[4,'浮上水面找信号啦！'],[5,'咕噜，撞上暗礁了……']],
+  gemini:  [[4,'喵，哪条思路更好呢？'],[1,'耳朵竖好，信号在哪儿？'],[6,'糟糕，爪子按错了！']],
+  grok:    [[7,'等我抓住这个破绽。'],[5,'喂喂，信号听得见吗？'],[6,'好吧，这次算我翻车。']],
+  qwen:    [[3,'且容我斟酌一二。'],[8,'书信迟来，再候片刻。'],[6,'笔锋一偏，落了滴墨。']],
+  kimi:    [[1,'星星之间好像有条线。'],[5,'嘘，我在听远处的回音。'],[8,'这一颗星，暂时看不清。']],
+  glm:     [[3,'让我把细节再放大一点。'],[8,'正在等下一声回响。'],[5,'发现异常，先记一笔。']],
+  minimax: [[7,'下一幕，怎么接才好？'],[5,'收音组，再试一次信号。'],[8,'卡！这一条没过。']],
+  doubao:  [[7,'点子马上就冒出来啦！'],[3,'喂喂，听得到我吗？'],[4,'有点卡壳，抱抱充个电。']],
+  intern:  [[8,'我再核对一遍笔记。'],[7,'前辈，正在重新连线！'],[5,'哎，文件差点散了！']]
+};
+// [hold in ms, emote, cel]. Give the order, stand guard during the
+// scouting flight, then open both hands to welcome the hatchling back.
+const scout=[
+  [180,1,1],[140,1,2],[140,1,3],[180,1,4],[640,1,5],[220,1,4],
+  [170,3,2],[170,3,3],[280,3,4],[760,3,5],[480,3,4],[800,3,5],
+  [340,3,4],[190,3,3],[210,3,2],[1100,3,1]
+];
+export function signalFor(id,action){
+  const item=signals[id]?.[['thinking','reconnect','error'].indexOf(action)];
+  if(item)return {clip:item[0],line:item[1],scout:id==='gpt'&&action==='reconnect'?scout:undefined};
+}
+
 // Keep a separate draw pile per companion across visits to the gallery.
 export function createPicker(){
   const history=new Map();
@@ -140,7 +167,34 @@ export function createPicker(){
   };
 }
 
-async function loadFrames(id,clip,signal){
+// Match Characters.Sprite on desktop. The table holds the measured source
+// dimensions and alpha black point for each affected sequence.
+let mattes;
+export function removeMatte(data,cut){
+  const gain=255/(246-cut);
+  for(let i=3;i<data.length;i+=4){
+    const a=data[i];
+    if(a&&a<255)data[i]=a<=cut?0:(a-cut)*gain;
+  }
+}
+export async function spriteFrame(img,key){
+  mattes??=fetch('/sprite-mattes.json').then(r=>r.json()).catch(()=>({}));
+  const spec=(await mattes)?.[key];
+  if(!spec||spec[0]!==img.naturalWidth||spec[1]!==img.naturalHeight||
+     !Number.isInteger(spec[2])||spec[2]<=0||spec[2]>=246)return img;
+  const canvas=document.createElement('canvas');
+  canvas.width=spec[0];
+  canvas.height=spec[1];
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  if(!ctx)return img;
+  ctx.drawImage(img,0,0);
+  const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+  removeMatte(pixels.data,spec[2]);
+  ctx.putImageData(pixels,0,0);
+  return canvas;
+}
+
+export async function loadFrames(id,clip,signal){
   const path='/api/pet/motion?id='+id+'&clip='+clip;
   const response=await fetch(path,{signal});
   if(!response.ok)throw Error('Missing motion');
@@ -148,11 +202,25 @@ async function loadFrames(id,clip,signal){
   const images=new Map();
   await Promise.all([...new Set(frames)].map(async n=>{
     const img=new Image();
-    images.set(n,img);
-    signal.addEventListener('abort',()=>img.removeAttribute('src'),{once:true});
+    signal?.addEventListener('abort',()=>img.removeAttribute('src'),{once:true});
     img.src=path+'&frame='+n;
     await img.decode();
+    images.set(n,await spriteFrame(img,id+'/motion/'+clip));
   }));
+  return {images,frames,ms};
+}
+
+async function scoutFrames(id,cues,signal){
+  const clips=await Promise.all(['01','03'].map(clip=>loadFrames(id,clip,signal)));
+  const images=new Map(),frames=[],ms=[];
+  for(const [hold,clip,cel] of cues){
+    const source=clips[clip===1?0:1],key=clip+'-'+cel;
+    const img=source.images.get(source.frames[cel-1]);
+    if(!img)throw Error('Missing scout frame');
+    images.set(key,img);
+    frames.push(key);
+    ms.push(hold);
+  }
   return {images,frames,ms};
 }
 
@@ -164,14 +232,14 @@ export function reactionPlayer(container){
     active?.abort();
     active=null;
   }
-  async function play(id,dialogue=true,animate=true){
+  async function play(id,dialogue=true,animate=true,gesture=null){
     stop();
     const controller=active=new AbortController();
     const {signal}=controller;
     const host=container.querySelector('.reaction');
     const speech=host.querySelector('.speech');
     const canvas=host.querySelector('canvas');
-    const {clip,title,line}=pick(id);
+    const {clip,title,line}=gesture||pick(id);
     let timer;
     signal.addEventListener('abort',()=>{
       clearTimeout(timer);
@@ -182,11 +250,12 @@ export function reactionPlayer(container){
     speech.textContent=dialogue?line:'';
     host.classList.add('speaking');
     try{
-      const {images,frames,ms}=await loadFrames(id,clip,signal);
+      const {images,frames,ms}=gesture?.scout?
+        await scoutFrames(id,gesture.scout,signal):await loadFrames(id,clip,signal);
       if(signal.aborted)return;
       const first=images.get(frames[0]);
-      canvas.width=first.naturalWidth;
-      canvas.height=first.naturalHeight;
+      canvas.width=first.naturalWidth||first.width;
+      canvas.height=first.naturalHeight||first.height;
       canvas.setAttribute('aria-label',title);
       const ctx=canvas.getContext('2d');
       const draw=i=>{
@@ -194,9 +263,10 @@ export function reactionPlayer(container){
         ctx.drawImage(images.get(frames[i]),0,0,canvas.width,canvas.height);
       };
       host.classList.add('performing');
+      if(gesture&&!gesture.scout)for(let i=0;i<ms.length;i++)ms[i]=Math.round(ms[i]*1.5);
       const duration=ms.reduce((sum,t)=>sum+t,0);
       if(reduced.matches||!animate){
-        draw(Math.max(0,frames.indexOf('5')));
+        draw(Math.max(0,frames.indexOf(gesture?.scout?'3-5':'5')));
         timer=setTimeout(stop,3800);
         return;
       }

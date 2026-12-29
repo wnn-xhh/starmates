@@ -1,5 +1,5 @@
 import {members, workstations} from './members.js';
-import {reactions} from './reactions.js';
+import {reactions,loadFrames} from './reactions.js';
 
 // Order matches desktop/DeskShift.cs Roles[].
 export const ROLES = ['gpt','deepseek','gemini','claude','grok','qwen','kimi','glm','minimax','doubao','intern'];
@@ -367,17 +367,7 @@ async function loadMotionClip(id, clipNum) {
   if (clipCache.has(key)) return clipCache.get(key);
   const promise = (async () => {
     try {
-      const url = `/api/pet/motion?id=${id}&clip=${clip}`;
-      const res = await fetch(url);
-      if (!res.ok) return null;
-      const {frames, ms} = await res.json();
-      const imgs = new Map();
-      await Promise.all([...new Set(frames)].map(async n => {
-        const im = new Image();
-        im.src = `${url}&frame=${n}`;
-        await im.decode();
-        imgs.set(n, im);
-      }));
+      const {frames, ms, images:imgs} = await loadFrames(id,clip);
       const total = ms.reduce((s, v) => s + v, 0);
       return {frames, ms, imgs, total};
     } catch { return null; }

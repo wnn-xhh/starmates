@@ -34,7 +34,7 @@ for(let i=1;i<=55;i++){
 for(const name of [
   'members.js','office.js','reactions.js','showcase.js','office.css','studio.css','album.js','album.css','story-player.js',
   'pairs.js','pair-scripts.js','duets.js','duet-cels.js','office-gestures-0.png','office-gestures-1.png','office-gestures-2.png','office-gestures-3.png','duet-handoff.png','duet-highfive.png','duet-tea.png','duet-snack.png','duet-join.png','duet-print.png',
-  'sea.png','workstations.png','office-shared.png','office-handheld.png','desk-layout.json','desk-helpers.png','desk-equipment.png',
+  'sea.png','workstations.png','office-shared.png','office-handheld.png','desk-layout.json','sprite-mattes.json','desk-helpers.png','desk-equipment.png',
   'office-friends.png','office-devices.png','office-fantasy-v2.png','office-stories-v2.png','office-Grok-eclipse.png',
   'office-props-0.png','office-props-1.png','office-props-2.png','office-props-3.png',
   'office-pose-0.png','office-pose-1.png','office-pose-2.png',

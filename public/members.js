@@ -23,6 +23,22 @@ export function dayKey(ms){
   const d=new Date(ms);
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 }
+// Merge the live journal by local calendar day. Calls already come from
+// deduplicated request records; replaying activity events would double them.
+export function journalTotals(insights,from,until){
+  const rows=new Map();
+  for(const [date,day] of Object.entries(insights)){
+    const at=+new Date(date+'T00:00:00');
+    if(!(at>=from&&at<until))continue;
+    for(const [id,entry] of Object.entries(day)){
+      if(!Object.hasOwn(members,id))continue;
+      const row=rows.get(id)??{id,thinking:0,errors:0};
+      for(const key of ['thinking','errors'])if(entry?.[key]>0&&Number.isSafeInteger(entry[key]))row[key]+=entry[key];
+      rows.set(id,row);
+    }
+  }
+  return [...rows.values()];
+}
 export function leaderboard(records, mapping, from, until, previous='', estimate=()=>null){
   const totals=new Map();
   for(const r of records){

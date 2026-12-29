@@ -399,7 +399,7 @@ async function downloadToFile(url, destFile, {fetchImpl = fetch, signal, onProgr
     const res = await fetchImpl(url, {
       redirect: 'follow',
       signal: controller.signal,
-      headers: {'User-Agent': 'StarMates/2.2.0'}
+      headers: {'User-Agent': 'StarMates/2.2.1'}
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     if (!res.body) throw new Error('empty body');

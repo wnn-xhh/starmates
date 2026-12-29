@@ -199,6 +199,10 @@ internal static class PetTaps {
                 var a=Array.Find(pets,p=>p.id=="deepseek");
                 var b=Array.Find(pets,p=>p.id=="claude");
                 b.status="work";b.count=2;
+                Check(PetWindow.BadgeText(a,new PetConfig().showNames,0)==a.name,"name shown by default");
+                Check(PetWindow.BadgeText(a,false,0)=="","no idle nameplate");
+                Check(PetWindow.BadgeText(b,false,0)=="×2","keep task count");
+                Check(PetWindow.BadgeText(new Pet{active=1,waiting=2},false,3)=="×1 等待 2  +3","keep wait and overflow counts");
                 var scene=new Scene{settings=new PetConfig{size=100,opacity=100,area="fixed",enabled=true,
                     dialogue=true,mode="normal"},pets=new[]{a,b}};
                 window.UpdateScene(scene,false);

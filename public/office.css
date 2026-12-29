@@ -12,6 +12,36 @@
 .actor{margin:0;min-width:86px;flex:1;max-width:190px;display:flex;align-items:center;flex-direction:column;position:relative}
 .actor .mate{height:124px;transform-origin:50% 100%;animation:breath 3.3s ease-in-out infinite}
 .actor.work .mate{animation:breath .55s ease-in-out infinite}
+.signal-pose .speech:empty,.signal-pose canvas,.signal-pose.performing .mate{display:none}
+.signal-pose.performing canvas{display:block;height:124px;max-width:100%;object-fit:contain}
+.actor.signal-pose{padding-top:40px}
+.actor.signal-pose .speech{position:absolute;top:0;width:max-content;max-width:min(280px,74vw)}
+.signal-mark{pointer-events:none;position:absolute;bottom:108px;left:76%;color:#8053d8;background:#fff;box-shadow:0 3px 9px #38367926;border:1px solid currentColor;border-radius:50%;height:32px;min-width:34px;display:flex;align-items:center;justify-content:center;gap:3px}
+.signal-mark i{width:4px;height:4px;background:currentColor;border-radius:50%}
+.signal-mark .icon{width:22px;height:22px;stroke-width:2.5}
+.reconnect .signal-mark{color:#1788b4}
+.captain .signal-mark{left:calc(50% - 88px);bottom:117px;color:#7954aa;border-color:#e4ae55}
+.captain .hatchling{position:absolute;pointer-events:none;left:calc(50% - 92px);bottom:28px;width:42px;height:44px;background:url(/desk-helpers.png) -51.55px -2.53px /144.3px 144.3px no-repeat}
+.error .signal-mark{color:#dd466b}
+@media(prefers-reduced-motion:no-preference){
+  .captain.performing:not(.paused) .hatchling{animation:scout-flight 6s ease-in-out both}
+  .signal-pose:not(.paused) .signal-mark i{animation:ponder 1.25s ease-in-out infinite}
+  .signal-pose:not(.paused) .signal-mark i:nth-child(2){animation-delay:.16s}
+  .signal-pose:not(.paused) .signal-mark i:nth-child(3){animation-delay:.32s}
+  .reconnect:not(.paused) .signal-mark path{animation:search-signal 1.5s ease-in-out infinite}
+  .reconnect .signal-mark path:first-child{animation-delay:.5s}
+  .reconnect .signal-mark path:nth-child(2){animation-delay:.25s}
+  .error:not(.paused) .signal-mark{animation:flinch .48s ease-out 2}
+}
+@keyframes scout-flight{
+  0%,7%,85%,100%{transform:translateY(0)}
+  29%,60%{transform:translate(2px,-45px) rotate(-8deg)}
+  39%,55%{transform:translate(-2px,-39px) rotate(-4deg)}
+  47%{transform:translate(3px,-43px) rotate(-10deg)}
+}
+@keyframes ponder{0%,60%,100%{transform:translateY(1px)}30%{transform:translateY(-4px)}}
+@keyframes search-signal{0%,100%{opacity:.24}40%{opacity:1}}
+@keyframes flinch{25%{transform:rotate(16deg) translateY(-4px)}65%{transform:rotate(-10deg)}}
 .actor.sleep .mate{transform:rotate(12deg);filter:saturate(.5);animation:none}
 .actor.done .mate,.actor.highfive .mate,.actor.crown .mate{animation:hop .65s ease-out 2}
 .actor.handoff .mate{animation:deliver 1.6s ease-in-out}
@@ -350,7 +380,7 @@ body:has(dialog[open]){overflow:hidden}
 .duet-picks button[aria-pressed=true]{border-color:#8c7cf6;background:#f3f0ff;color:#5841cc}
 .visit .duet-sheet{position:absolute;bottom:43px;width:min(72%,251px);aspect-ratio:416/240;overflow:hidden;pointer-events:none;visibility:hidden}
 .visit .duet-sheet.flipped{transform:scaleX(-1)}
-.visit .duet-sheet img{display:block;width:400%;height:auto;max-width:none}
+.visit .duet-sheet :is(img,canvas){display:block;width:400%;height:auto;max-width:none}
 .visit.contact .duet-sheet{visibility:visible}
 .visit.contact .partner .member{visibility:hidden}
 .visit.contact .partner q{z-index:1}

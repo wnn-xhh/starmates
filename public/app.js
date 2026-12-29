@@ -121,7 +121,7 @@ function overview(s){
   const days=homePeriod==='today'?'今天':'近 7 天';
   const fee=s.cost==null?chargesText(s.charges)||'待定价':money(s.cost);
   const partial=s.missing&&s.cost!=null;
-  const note=(key,ic,label,value,caption,tip='')=>`<a class="note" href="#${key}" data-summary="${key}"${tip?` title="${esc(tip)}"`:''}>
+  const note=(key,ic,label,value,caption,tip='',metric='')=>`<a class="note" href="#${key}" data-summary="${key}"${metric?` data-board="${homePeriod}" data-metric="${metric}"`:''}${tip?` title="${esc(tip)}"`:''}>
     <span>${icon(ic)}${label}</span><b>${value}</b><small>${caption}</small></a>`;
   const log=office.diary(s.start,s.end);
   const hours=Math.floor(log.minutes/60),mins=log.minutes%60;
@@ -137,8 +137,10 @@ function overview(s){
       <button data-currency="USD" aria-pressed="${currency==='USD'}" title="切换为美元">$</button>
     </div><button class="icon-pill" data-home-refresh aria-label="刷新本机记录" title="刷新本机记录">${icon('refresh')}</button></div></div>
     <div class="notes">
+      ${note('ranking','magic','帮了几次忙',nf(s.total.requests)+'<em> 次</em>',busy,'查看模型调用次数排行','requests')}
+      ${note('ranking','idea','动脑筋多久',log.thinkingText,'按伙伴累计估算','估算思考时长，同一伙伴同时思考只计一次','thinking')}
+      ${note('ranking','rain','碰了几次壁',nf(log.errors)+'<em> 次</em>',log.errors?'没关系，歇口气再试':'一路顺风，没遇到报错','查看报错次数排行，重连和取消不算报错','errors')}
       ${note('crew','team','一起开工',log.count+'<em> 位伙伴</em>',log.leader?esc(log.leader)+' 帮忙最多':'伙伴们都准备好了')}
-      ${note('models','magic','帮了多少忙',nf(s.total.requests)+'<em> 次</em>',busy,'共 '+nf(sum(s.total))+' Token')}
       ${note('ledger','cost',s.cost==null&&chargesText(s.charges)?'工具记录费用':'预计花费',esc(fee),partial?'仅含已知单价的部分':'实际付款看费用账本')}
       ${note('models','clock','忙了多久（约）',elapsed,'同一分钟只算一次')}
     </div>

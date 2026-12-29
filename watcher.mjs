@@ -3,22 +3,37 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {antigravityActivity} from './antigravity.mjs';
+import {LIVE_SILENCE_MS} from './state-engine.mjs';
+
+// Trust protocol metadata only. A slow response, a tool failure, or words
+// inside a user's prompt are not evidence of a dropped connection.
+function connectionEvent(e,data){
+  const type=e.type==='event_msg'?data.type:e.type;
+  if(['reconnecting','connection_lost','network_retry','stream_error'].includes(type)&&data.willRetry!==false&&e.willRetry!==false)return 'reconnect';
+  if(['reconnected','connection_restored'].includes(type))return 'work';
+  if(!['error','retry','api_retry','api_error','warning','system'].includes(type))return;
+  const reason=data.error?.message||data.message||e.error?.message||e.message;
+  if(typeof reason==='string'&&/^(?:reconnecting\b|stream disconnected before completion.*retrying|正在重新连接)/i.test(reason.trim()))return 'reconnect';
+  const code=data.error?.code||data.code||e.error?.code||e.code;
+  if(!/^(ECONNRESET|ECONNREFUSED|ENETUNREACH|ENETDOWN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|network_error|connection_error)$/i.test(code))return;
+  if(type==='retry'||type==='api_retry'||e.retryInMs!=null||data.willRetry||e.willRetry)return 'reconnect';
+}
 
 function workBuddyEvent(e,state){
   const data=e.providerData||{};
   const request=data.conversationRequestId;
   const terminal=e.type==='acp-terminal-state';
   const start=e.type==='message'&&e.role==='user';
-  const activity=['reasoning','function_call','function_call_result'].includes(e.type)||
+  const activity=['reasoning','thinking','function_call','function_call_result'].includes(e.type)||
     (e.type==='message'&&e.role==='assistant');
-  if(!terminal&&!start&&!activity)return;
+  if(!terminal&&!start&&!activity&&e.type!=='error')return;
   if(e.sessionId)state.session=e.sessionId;
-  if(terminal){
+  if(terminal||e.type==='error'){
     const turn=e.rootRequestId||e.requestId;
     if(state.turn&&turn&&state.turn!==turn&&state.turn!==e.requestId)return;
     state.closed=true;
     const reason=e.stopReason||data.finishReason||'';
-    const kind=/error|fail/i.test(reason)?'error':/cancel|abort|interrupt|stop_turn/i.test(reason)?'stop':'done';
+    const kind=e.type==='error'||/error|fail/i.test(reason)?'error':/cancel|abort|interrupt|stop_turn/i.test(reason)?'stop':'done';
     return {kind,model:state.model,turn:state.turn,source:'WorkBuddy'};
   }
   if(!start&&state.closed&&(!request||request===state.turn))return;
@@ -36,7 +51,7 @@ function workBuddyEvent(e,state){
 function parseEvent(e,source,state){
   if(source==='WorkBuddy')return workBuddyEvent(e,state);
   const p=e.payload||{}, msg=e.message||{};
-  let kind,turn;
+  let kind,turn,running=false;
   if(source==='Codex'){
     if(e.type==='session_meta')state.session=p.id||p.session_id;
     if(e.type==='turn_context'||e.type==='token_usage_record')state.model=p.model||state.model;
@@ -45,27 +60,37 @@ function parseEvent(e,source,state){
       kind='start';state.closed=false;
     }else if(['task_complete','turn_completed'].includes(type))kind='done';
     else if(['turn_aborted','task_cancelled'].includes(type))kind='stop';
-    else if(type==='error')kind='error';
-    else if(!state.closed && (['token_usage_record','token_count','item_completed','exec_command_begin','exec_command_end'].includes(type)||
-      (type==='response_item'&&/^(custom_tool_call|function_call|reasoning)/.test(p.type))))kind='activity';
+    else if(type==='error'||type==='stream_error')kind='error';
+    else if(!state.closed){
+      running=['exec_command_begin','exec_command_end','agent_reasoning','agent_reasoning_delta',
+        'agent_reasoning_raw_content','agent_reasoning_raw_content_delta'].includes(type)||
+        (type==='response_item'&&/^(custom_tool_call|function_call|reasoning)/.test(p.type))||
+        (type==='item_completed'&&p.item?.type==='reasoning');
+      if(running||['token_usage_record','token_count','item_completed','agent_message'].includes(type)||
+        (type==='response_item'&&p.type==='message'&&p.role==='assistant'))kind='activity';
+    }
     turn=p.turn_id||e.turn_id;
-    if(type==='response_item'&&['function_call_output','custom_tool_call_output'].includes(p.type)&&!state.closed)kind='activity';
   }else{
     if(e.sessionId)state.session=e.sessionId;
     if(msg.model && msg.model!=='<synthetic>')state.model=msg.model;
-    if(e.isApiErrorMessage)kind='error';
+    if(e.isApiErrorMessage||e.type==='error')kind='error';
     else if(e.type==='user'){
       const tool=Array.isArray(msg.content)&&msg.content.some(c=>c?.type==='tool_result');
       kind=tool?'activity':'start';
     }else if(e.type==='assistant'){
       if(['end_turn','stop_sequence'].includes(msg.stop_reason))kind='done';
       else if(msg.stop_reason==='max_tokens')kind='stop';
-      else kind='activity';
+      else{
+        kind='activity';
+        running=msg.stop_reason==='tool_use'||(Array.isArray(msg.content)&&
+          msg.content.some(c=>['thinking','redacted_thinking','tool_use'].includes(c?.type)));
+      }
     }
+    if(e.type==='user')running=true;
   }
   if(!kind)return;
   state.closed=['done','stop','error'].includes(kind);
-  return {kind,turn,model:state.model,source};
+  return {kind,turn,model:state.model,source,running:running||kind==='start'};
 }
 
 // A request/trace is normally a single model call, not a task. Only use an explicit
@@ -83,10 +108,14 @@ export function decode(e,source,state){
   }
   const channel=child?state.children.get(child):state;
   const previous=channel.turn;
-  // A delayed terminal from a previous turn must not close the decoder itself.
-  if(source==='Codex'&&previous&&data.turn_id&&data.turn_id!==previous&&
-      ['task_complete','turn_completed','turn_aborted','task_cancelled','error'].includes(data.type||e.type))return;
-  const event=parseEvent(e,source,channel);
+  // Late usage and terminals must not change the active turn's identity.
+  const incoming=data.turn_id||e.turn_id;
+  if(source==='Codex'&&previous&&incoming&&incoming!==previous&&
+      !['task_started','turn_started','user_message','turn_context'].includes(data.type||e.type))return;
+  const network=connectionEvent(e,data);
+  if(network&&channel.closed)return;
+  const event=network?{kind:'activity',source,model:channel.model||data.model||e.model,
+    turn:incoming||channel.turn,focus:network,running:true}:parseEvent(e,source,channel);
   if(!event)return;
   const {kind,turn}=event;
   if(kind==='start'&&(!turn||turn!==previous))channel.delegated=false;
@@ -95,14 +124,30 @@ export function decode(e,source,state){
   if(!channel.session&&e.sessionId)channel.session=e.sessionId;
   const tool=data.name||e.name;
   const waitingTool=(data.type==='function_call'||e.type==='function_call')&&
-    ['wait_agent','wait_for_agent','wait_for_agents'].includes(tool);
+    ['wait_agent','wait_for_agent','wait_for_agents','request_user_input'].includes(tool);
   const content=e.message?.content;
   const waitingClaude=source==='Claude Code'&&Array.isArray(content)&&
-    content.some(c=>c?.type==='tool_use'&&['Task','Agent'].includes(c.name)&&!c.input?.run_in_background);
+    content.some(c=>c?.type==='tool_use'&&['Task','Agent','AskUserQuestion'].includes(c.name)&&!c.input?.run_in_background);
   const type=data.type||e.type;
   if(waitingTool||waitingClaude||data.waitingForChildren===true||e.waitingForChildren===true)channel.delegated=true;
   else if(!['token_usage_record','token_count','item_completed'].includes(type))channel.delegated=false;
   if(channel.delegated)event.waiting=true;
+  // Keep accounting-only records neutral. A new tool call or visible answer
+  // ends the measured interval even when the overall task continues.
+  if(!network&&(kind==='start'||kind==='activity')){
+    if(kind==='start')event.focus='thinking';
+    else if(source==='Claude Code'){
+      if(Array.isArray(content)&&content.some(c=>['thinking','redacted_thinking'].includes(c?.type)))event.focus='thinking';
+      else if(e.type==='user')event.focus='thinking';
+      else if(e.message?.stop_reason==='tool_use'||typeof content==='string'||Array.isArray(content)&&content.some(c=>c?.type==='text'||c?.type==='tool_use'))event.focus='work';
+    }else if(source==='WorkBuddy'){
+      event.focus=['reasoning','thinking','function_call_result'].includes(e.type)?'thinking':'work';
+    }else if(source==='Codex'){
+      if(['reasoning','agent_reasoning','agent_reasoning_delta','agent_reasoning_raw_content','agent_reasoning_raw_content_delta',
+        'function_call_output','custom_tool_call_output','exec_command_end'].includes(type))event.focus='thinking';
+      else if(event.running||['message','agent_message'].includes(type))event.focus='work';
+    }
+  }
   const execution=stable(e.executionId)||stable(data.executionId)||stable(data.execution_id);
   if(execution)event.execution=execution;
   if(child){
@@ -161,6 +206,9 @@ export function watchActivity(emit, roots=[
                 const key=activityKey(event,source,session);
                 if(at>=start&&Math.abs(Date.now()-at)<30000){
                   resume=null;
+                  // The eventual terminal may omit the session ID and model.
+                  // Retain the decoder through the same silence as the desk.
+                  if(event.running&&!event.waiting)t.keepUntil=Date.now()+LIVE_SILENCE_MS;
                   emit({...event,key});
                 }else if(source==='WorkBuddy'&&!t.initialized){
                   // Restore only the last unfinished event, never replay a closed turn.
@@ -211,7 +259,7 @@ export function watchActivity(emit, roots=[
   const retry=setInterval(connect,15000);
   const poll=setInterval(()=>{
     for(const [file,t] of tails){
-      if(Date.now()-t.last>120000){tails.delete(file);continue;}
+      if(Date.now()-t.last>120000&&!(t.keepUntil>Date.now())){tails.delete(file);continue;}
       const source=roots.find(([root])=>file.startsWith(root+path.sep))?.[1];
       if(source)void read(file,source);
     }
@@ -248,16 +296,25 @@ export function watchAntigravity(emit,roots=['antigravity','antigravity-ide'].ma
     const fingerprint=[idx,status,at,kind,code,model].join(':');
     const last=seen.get(file);
     if(last?.fingerprint===fingerprint)return;
-    seen.set(file,{fingerprint,idx});
+    const terminal=kind!=='activity';
+    // A step's time can still be its start time when the executor closes it.
+    // Only accept an old terminal for the exact live step already emitted.
+    const sameLive=last?.idx===idx&&last.live;
+    const closingLive=terminal&&sameLive;
+    // The status and executor can be committed separately in the WAL.
+    const current={fingerprint,idx,live:!!sameLive};
+    seen.set(file,current);
     const now=Date.now();
-    if(at>now+10000||now-at>(running?120000:30000))return;
+    if(at>now+10000||(!closingLive&&now-at>(running?120000:30000)))return;
     const key='Antigravity:'+path.basename(file);
-    if(at<started&&(!running||kind!=='activity'))return;
-    if(kind!=='activity'&&(!last||last.idx!==idx)){
+    if(at<started&&!closingLive&&(!running||terminal))return;
+    current.live=!terminal;
+    if(terminal&&(!last||last.idx!==idx)){
       // A short request can start and finish between two notifications.
       emit({key,model,source:'Antigravity',kind:'activity'});
     }
-    emit({key,model,kind,running,source:'Antigravity',restored:at<started});
+    emit({key,model,kind,running,source:'Antigravity',restored:at<started,
+      focus:running&&kind==='activity'?'thinking':'work'});
   }
   function queue(file,retry=0){
     if(stopped||pending.has(file))return;

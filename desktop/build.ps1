@@ -66,6 +66,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public
     }
     Copy-Item -LiteralPath (Join-Path $root 'public/desk-layout.json') -Destination $public
+    Copy-Item -LiteralPath (Join-Path $root 'public/sprite-mattes.json') -Destination $public
     foreach ($file in @('pairs.js','pair-scripts.js','duets.js','duet-cels.js','office-gestures-0.png','office-gestures-1.png','office-gestures-2.png','office-gestures-3.png','duet-handoff.png','duet-highfive.png','duet-tea.png','duet-snack.png','duet-join.png','duet-print.png')) {
         Copy-Item -LiteralPath (Join-Path $root "public/$file") -Destination $public
     }

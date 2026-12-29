@@ -55,7 +55,9 @@ export async function officeService(dir,rescan,desktop){
   let config={};
   try{config=preferences(await load(configFile,{}));}catch{}
   const bondsFile=path.join(dir,localPreview?'bonds-preview.json':'bonds.json');
-  const office=new Office(config,await load(statsFile,{}),Math.random,await load(bondsFile,{}));
+  const journalFile=path.join(dir,localPreview?'journal-preview.json':'journal.json');
+  const office=new Office(config,await load(statsFile,{}),Math.random,await load(bondsFile,{}),await load(journalFile,{}));
+  let journalRevision=0;
   const streams=new Set();
   let desktopVisible=true;
   let packsVersion=1;
@@ -86,7 +88,7 @@ export async function officeService(dir,rescan,desktop){
     if(settings.recordBonds&&desktop&&!demo&&current.meeting&&office.countableVisit)
       office.bonds.offered(current.meeting);
     // Continue tracking real tasks during a preview, without replaying missed invitations.
-    const json=JSON.stringify({...view,desktop,desktopVisible,packsVersion,packJob,settings,scanned:lastScan,
+    const json=JSON.stringify({...view,desktop,desktopVisible,packsVersion,packJob,settings,scanned:lastScan,journalRevision,
       crown:settings.crowns?(demo?demo.crown:board.crown):'',
       pets:view.pets.map(p=>({...p,line:settings.dialogue&&settings.mode!=='quiet'?p.line:'',name:members[p.id][0],color:members[p.id][1],
         tapLines:desktop?tapLines[p.id]:undefined,
@@ -104,6 +106,7 @@ export async function officeService(dir,rescan,desktop){
   }
   function onActivity(event){
     office.event(event);
+    if(office.insightsDirty&&['error','stop','done'].includes(event.kind))journalRevision++;
     activeSince=Date.now();
     publish();
     if(event.kind!=='start')schedule();
@@ -111,6 +114,11 @@ export async function officeService(dir,rescan,desktop){
   const stop=watchActivity(onActivity);
   const stopAntigravity=watchAntigravity(onActivity);
   function persist(){
+    if(office.insightsDirty){
+      office.insightsDirty=false;
+      journalRevision++;
+      statsQueue=statsQueue.then(()=>save(journalFile,office.insights)).catch(()=>{office.insightsDirty=true;});
+    }
     if(office.bonds.dirty){
       office.bonds.dirty=false;
       statsQueue=statsQueue.then(()=>save(bondsFile,office.bonds.rows)).catch(()=>{office.bonds.dirty=true;});
@@ -159,7 +167,7 @@ export async function officeService(dir,rescan,desktop){
       if(req.method==='GET'&&url.pathname==='/api/pet/settings'){
         const installed=await inspectInstalledPacks(packs);
         const timingDefaults=Object.fromEntries(Object.entries(defaults).filter(([key])=>key.endsWith('Sec')));
-        return json({settings:office.settings,timingDefaults,stats:office.stats,desktop,installed,packsVersion,packJob});
+        return json({settings:office.settings,timingDefaults,stats:office.stats,insights:office.insights,desktop,installed,packsVersion,packJob});
       }
       if(req.method==='POST'&&url.pathname==='/api/pet/packs/import'){
         const ct=(req.headers['content-type']||'').split(';')[0].trim().toLowerCase();
@@ -221,6 +229,11 @@ export async function officeService(dir,rescan,desktop){
       for await(const chunk of req){raw+=chunk;if(raw.length>32768)return send(413,'text/plain','数据过大');}
       try{
         const value=JSON.parse(raw);
+        if(desktop&&url.pathname==='/api/pet/network'&&typeof value.online==='boolean'){
+          office.network(value.online);
+          publish();
+          return json({ok:true});
+        }
         if(desktop&&url.pathname==='/api/pet/performed')
           return json({counted:office.settings.recordBonds&&office.bonds.complete(value.start,Date.now())});
         if(desktop&&url.pathname==='/api/pet/visibility'&&typeof value.visible==='boolean'){

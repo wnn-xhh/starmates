@@ -310,9 +310,12 @@ aside [aria-current]:after{color:#ffecb7}
 @keyframes dot-bounce{0%,80%,100%{transform:translateY(0);opacity:.45}40%{transform:translateY(-4px);opacity:1}}
 @keyframes shimmer-bar{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .journal h2 .icon{color:#e86192}
-.notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(10px,1vw,18px)}
+.notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(10px,1vw,18px)}
 .note{--spot:#f56c98;display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:5px;background:#fff;padding:clamp(14px,1.25vw,20px) clamp(14px,1.4vw,22px);border:1px solid #eceaf8;border-radius:20px;box-shadow:0 5px 18px #5d419209;transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
-.note:nth-child(2){--spot:#9673f2}.note:nth-child(3){--spot:#eda629}.note:nth-child(4){--spot:#45b3dc}
+.note:nth-child(2){--spot:#9673f2}.note:nth-child(3){--spot:#798ede}.note:nth-child(4){--spot:#37b797}.note:nth-child(5){--spot:#eda629}.note:nth-child(6){--spot:#45b3dc}
+.note[data-board]{position:relative}
+.note[data-board]::after{content:'›';position:absolute;right:16px;top:14px;color:var(--spot);font-size:20px}
+@media(min-width:1480px){.notes{grid-template-columns:repeat(6,minmax(0,1fr))}.note[data-board]::after{display:none}}
 .note:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--spot),white 58%);box-shadow:0 8px 22px #5d419212}
 .note>span{display:flex;align-items:center;gap:9px;color:#6b607e;font-weight:600}
 .note .icon{color:white;width:29px;height:29px;background:var(--spot);border-radius:50%;padding:6px;stroke-width:2}

@@ -7,8 +7,32 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {Office,preview,scenarios,preferences} from './state-engine.mjs';
 import {decode,watchActivity} from './watcher.mjs';
 import {family,leaderboard,dayKey,members,profiles,workstations} from './public/members.js';
-import {reactions,createPicker} from './public/reactions.js';
+import {reactions,createPicker,removeMatte} from './public/reactions.js';
 import {motionAsset} from './office-service.mjs';
+
+test('animation matte profiles clear pale backing without changing ink or hard-cutting the silhouette',async()=>{
+  const profiles=JSON.parse(await fs.readFile('public/sprite-mattes.json','utf8'));
+  assert.ok(profiles['doubao/motion/02']&&profiles['duet-pair-05']);
+  for(const [name,[w,h,cut]] of Object.entries(profiles)){
+    if(name.includes('/')){
+      const [id,kind,clip]=name.split('/');
+      assert.equal(kind,'motion');
+      assert.ok(reactions[id][Number(clip)-1]);
+    }else{
+      const sheet=await fs.readFile('public/'+name+'.png');
+      assert.deepEqual([w,h],[sheet.readUInt32BE(16),sheet.readUInt32BE(20)]);
+    }
+    assert.ok(cut>0&&cut<246);
+    const rgba=new Uint8ClampedArray(256*4);
+    for(let a=0;a<256;a++)rgba.set([226,196,246,a],4*a);
+    removeMatte(rgba,cut);
+    assert.equal(rgba[4*cut+3],0);
+    assert.deepEqual([...rgba.slice(-4)],[226,196,246,255]);
+    assert.equal(rgba[4*246+3],255);
+    const mid=rgba[4*Math.round((246+cut)/2)+3];
+    assert.ok(mid>120&&mid<135);
+  }
+});
 
 test('profile reactions pair lines to clips and exhaust each character’s deck before repeating',()=>{
   assert.deepEqual(Object.keys(reactions).sort(),Object.keys(members).sort());
@@ -82,6 +106,13 @@ test('map model families without confusing tool names or missing price coverage'
   assert.equal(family('lab-01',mapping),'gpt');
   for(const change of [{enabled:'false'},{area:'delete'},{idlePetCount:9},{mapping:{x:'constructor'}},{__bogus:4}])
     assert.throws(()=>preferences(change));
+});
+test('desktop names default to visible and can be hidden independently of dialogue',()=>{
+  assert.equal(new Office().settings.showNames,true);
+  const config=new Office(preferences({showNames:false})).settings;
+  assert.equal(config.showNames,false);
+  assert.equal(config.dialogue,true);
+  assert.throws(()=>preferences({showNames:'false'}));
 });
 test('Codex counts one task across responses, ignores late accounting after completion',()=>{
   const o=new Office(),state={};
@@ -238,17 +269,102 @@ test('WorkBuddy reads numeric timestamps and closes a session even when the term
   assert.ok(events.every(e=>e.key==='WorkBuddy:session'));
 });
 
-test('Gemini and WorkBuddy stay visible through long generations but cannot stay busy forever',()=>{
+test('a quiet WorkBuddy tail retains the turn key past the two-minute watcher cleanup',async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-quiet-'));
+  const file=path.join(root,'active.jsonl'),events=[];
+  await fs.writeFile(file,'');
+  t.mock.timers.enable({apis:['Date','setInterval'],now:Date.now()+1000});
+  const append=e=>fs.appendFile(file,JSON.stringify({timestamp:Date.now(),...e})+'\n');
+  const stop=watchActivity(e=>events.push(e),[[root,'WorkBuddy']]);
+  t.after(async()=>{stop();await fs.rm(root,{force:true,recursive:true});});
+  await append({type:'reasoning',sessionId:'s',providerData:{conversationRequestId:'t',model:'deepseek'}});
+  // The terminal alone cannot recover the session from the last 256 KiB.
+  await append({type:'file-history-snapshot',padding:'x'.repeat(270000)});
+  for(let i=0;i<50&&!events.length;i++)await delay(50);
+  assert.equal(events[0]?.key,'WorkBuddy:s');
+  await delay(100);
+  t.mock.timers.tick(254000);
+  await delay(100);
+  await append({type:'acp-terminal-state',requestId:'t',stopReason:'end_turn'});
+  for(let i=0;i<50&&events.length<2;i++)await delay(50);
+  assert.deepEqual(events.map(e=>[e.key,e.kind,e.turn]),[
+    ['WorkBuddy:s','activity','t'],['WorkBuddy:s','done','t']
+  ]);
+});
+
+test('live Antigravity and WorkBuddy survive four-minute gaps but expire without progress',()=>{
   const o=new Office();
   for(const [source,model] of [['Antigravity','gemini-helium'],['WorkBuddy','hy4']])
     o.event({key:source,source,model,kind:'activity',running:true},base);
-  for(let s=10;s<=110;s+=10){
+  for(let s=10;s<600;s+=10){
     const {pets}=o.snapshot(base+s*1000);
     assert.deepEqual(pets.map(p=>p.status),['work','work']);
     assert.deepEqual(pets.map(p=>p.sources[0]),['Antigravity','WorkBuddy']);
   }
-  assert.equal(o.snapshot(base+121000).pets[0].status,'wait');
-  assert.equal(o.snapshot(base+146000).pets[0].status,'idle');
+  assert.deepEqual(o.snapshot(base+600000).pets.map(p=>p.status),['wait','wait']);
+  assert.equal(o.snapshot(base+625000).pets[0].status,'idle');
+  assert.equal(o.tasks.size,0);
+  assert.equal(o.finish,null);
+});
+
+test('Codex, Claude and WorkBuddy stay at the same desk while thinking, even after weak updates',()=>{
+  const cases=[
+    ['Codex','gpt',
+      {type:'turn_context',payload:{model:'gpt',turn_id:'t'}},
+      {type:'response_item',payload:{type:'reasoning'}},
+      {type:'event_msg',payload:{type:'token_count'}},
+      {type:'event_msg',payload:{type:'task_complete',turn_id:'t'}}],
+    ['Claude Code','claude',
+      {type:'user',message:{content:'hello'}},
+      {type:'assistant',message:{model:'claude',content:[{type:'thinking'}]}},
+      {type:'assistant',message:{model:'claude',content:[{type:'text'}]}},
+      {type:'assistant',message:{stop_reason:'end_turn'}}],
+    ['WorkBuddy','deepseek',
+      {type:'message',role:'user',providerData:{conversationRequestId:'t'}},
+      {type:'reasoning',providerData:{model:'deepseek-v4'}},
+      {type:'message',role:'assistant',status:'completed'},
+      {type:'acp-terminal-state',requestId:'t',stopReason:'end_turn'}]
+  ];
+  for(const [source,id,start,thinking,usage,end] of cases){
+    const o=new Office({idleToWaitSec:5,waitToIdleSec:5}),state={};
+    const send=(s,e)=>o.event({...decode(e,source,state),key:source},base+s*1000);
+    send(0,start);
+    for(let s=30;s<=360;s+=30)assert.equal(o.snapshot(base+s*1000).pets[0].status,'work',source);
+    send(361,thinking);
+    const round=o.snapshot(base+361000).pets[0].round;
+    send(362,usage);
+    assert.equal(o.tasks.get(source).waitAt,base+961000);
+    for(let s=390;s<=660;s+=30){
+      const [p]=o.snapshot(base+s*1000).pets;
+      assert.deepEqual([p.id,p.status,p.count,p.active,p.round],[id,'work',1,1,round],source);
+    }
+    send(661,end);
+    assert.equal(o.tasks.size,0);
+    assert.equal(o.snapshot(base+661001).pets[0].action,'done');
+  }
+});
+
+test('explicit waits, cancellations, errors and fresh turns override thinking; historical hints stay short',()=>{
+  const o=new Office(),state={};
+  const send=(s,type,payload)=>o.event({...decode({type,payload},'Codex',state),key:'s'},base+s*1000);
+  send(0,'turn_context',{model:'gpt',turn_id:'a'});
+  send(1,'event_msg',{type:'agent_reasoning_delta'});
+  send(2,'response_item',{type:'function_call',name:'wait_agent'});
+  send(3,'event_msg',{type:'token_count'});
+  assert.equal(o.snapshot(base+3000).pets[0].status,'wait');
+  send(4,'response_item',{type:'function_call_output'});
+  assert.equal(o.snapshot(base+45000).pets[0].status,'work');
+  send(46,'event_msg',{type:'turn_aborted',turn_id:'a'});
+  assert.equal(o.tasks.size,0);
+  send(47,'turn_context',{model:'gpt',turn_id:'b'});
+  assert.equal(decode({type:'event_msg',payload:{type:'agent_reasoning',turn_id:'a'}},'Codex',state),undefined);
+  send(48,'event_msg',{type:'error',turn_id:'b'});
+  assert.equal(o.tasks.size,0);
+  o.event({kind:'start',key:'s',turn:'c',model:'gpt',running:true},base+49000);
+  o.event({kind:'start',key:'s',turn:'d',model:'gpt'},base+50000);
+  assert.equal(o.tasks.get('s').waitAt,base+65000);
+  o.event({kind:'activity',key:'r',model:'gemini',running:true,restored:true},base+50000);
+  assert.equal(o.tasks.get('r').waitAt,base+170000);
 });
 
 test('idle companions can be fixed independently and never mask real work',()=>{

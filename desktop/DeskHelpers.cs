@@ -130,7 +130,7 @@ internal sealed partial class DeskHelpers : IDisposable {
             if(level>=3)Place(g,equipment,gear[9],167,150,62,3);
         }
     }
-    internal void Front(Graphics g,string id,int level,long ms,bool active){
+    internal void Front(Graphics g,string id,int level,long ms,bool active,long flight=-1){
         // Stop in a resting pose while waiting or in quiet mode. No task-count multiplier.
         double cycle=active?(ms%6000)/6000.0:0;
         int team=TeamIndex(id);
@@ -138,7 +138,7 @@ internal sealed partial class DeskHelpers : IDisposable {
         if(helpers==null)return;
         if(id=="gpt"){
             if(level>=4)Place(g,helpers,props[2],175,199,47,-7);
-            Dragon(g,cycle,active);
+            Dragon(g,cycle,active,flight,ms);
         }else if(id=="deepseek"){
             if(level>=4)Place(g,helpers,props[5],175,204,47);
             Sub(g,cycle,level>=4,active);
@@ -172,12 +172,28 @@ internal sealed partial class DeskHelpers : IDisposable {
             }
         }
     }
-    private void Dragon(Graphics g,double t,bool active){
+    private float altitude;
+    private long dragonTick;
+    private static float Glide(long age,int start,int duration){
+        float f=Math.Max(0,Math.Min(1,(age-start)/(float)duration));
+        return f*f*(3-2*f);
+    }
+    private void Dragon(Graphics g,double t,bool active,long flight,long ms){
         if(wing==null)RigDragon();
+        // Keep the wing beat continuous, even if the connection comes back mid-flight.
+        float target=flight<0?0:Glide(flight,440,1330)-Glide(flight,3620,1450);
+        float step=ms>dragonTick?Math.Min(1,(ms-dragonTick)/640f):0;
+        altitude=!active?0:ms<dragonTick?target:Math.Max(altitude-step,Math.Min(altitude+step,target));
+        dragonTick=ms;
         float beat=Wave(9*t),lift=active?4+3*Wave(3*t)+1.4f*Wave(9*t-.18):0;
-        Ellipse(g,Color.FromArgb(68,90,44,119),27,222,17-lift*.45f,2.4f);
+        Ellipse(g,Color.FromArgb((int)(68-55*altitude),90,44,119),27,222,17-lift*.45f-7*altitude,2.4f);
         var save=g.Save();
-        g.TranslateTransform(7,178-lift);
+        g.TranslateTransform(7+altitude*(1+3*Wave(2*t)),178-lift-76*altitude);
+        if(altitude>0){
+            g.TranslateTransform(21,22);
+            g.RotateTransform(-8*altitude+4*altitude*Wave(3*t));
+            g.TranslateTransform(-21,-22);
+        }
         g.ScaleTransform(.117f,.117f);
         // The folded membrane remains attached under the moving wing root.
         Ellipse(g,Color.FromArgb(156,89,201),147,233,22,15);
