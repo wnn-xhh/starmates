@@ -1,6 +1,6 @@
 // Accelerated desktop clock, including day changes, backgrounding and long gaps.
 import assert from 'node:assert/strict';
-import {Office} from '../../state-engine.mjs';
+import {Office} from '../../src/state-engine.mjs';
 import {members} from '../../public/members.js';
 let seed=129376;
 const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);

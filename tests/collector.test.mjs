@@ -15,7 +15,7 @@ test('deduplicates response and context counters across a compaction and a repea
   process.env.CLAUDE_CONFIG_DIR=tmp;
   const dir=path.join(tmp,'sessions'), log=path.join(dir,'sample.jsonl');
   await fs.mkdir(dir);
-  const {collect:read}=await import('./collector.mjs');
+  const {collect:read}=await import('../src/collector.mjs');
   const collect=()=>read({includeAgents:false});
   const at='2026-11-18T00:00:00Z';
   const usage={input_tokens:100,cached_input_tokens:60,output_tokens:20,total_tokens:120};

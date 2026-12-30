@@ -1,8 +1,8 @@
-import {encounter} from './public/pairs.js';
+import {encounter} from '../public/pairs.js';
 import {Bonds} from './bonds.mjs';
-import {members,family,dayKey} from './public/members.js';
-import {duetFor,dialogue,performanceFor} from './public/duets.js';
-import {signalFor} from './public/reactions.js';
+import {members,family,dayKey} from '../public/members.js';
+import {duetFor,dialogue,performanceFor} from '../public/duets.js';
+import {signalFor} from '../public/reactions.js';
 
 // A live turn can go silent while the provider reasons or runs a tool.
 // Bound that silence so a crashed client cannot keep working indefinitely.

@@ -3,8 +3,8 @@ import {createWriteStream} from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {Office,preview,preferences,defaults} from './state-engine.mjs';
-import {dayKey,leaderboard,members,workstations} from './public/members.js';
-import {reactions} from './public/reactions.js';
+import {dayKey,leaderboard,members,workstations} from '../public/members.js';
+import {reactions} from '../public/reactions.js';
 import {watchActivity,watchAntigravity} from './watcher.mjs';
 import {OFFICIAL_PACKS,downloadAndImportPack,importCharacterPackZip,inspectInstalledPacks,PackImportError} from './character-packs.mjs';
 

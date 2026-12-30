@@ -50,7 +50,7 @@
 ```powershell
 $preview = 'release/StarMates-Phase7-Settings'
 $packs = "$preview/characters"
-node --test *.test.mjs
+npm test
 node desktop/tests/long-run.mjs 168
 node desktop/tests/settings.cjs $packs "$preview/app"
 ./desktop/tests/Visits.ps1 -Packs $packs -Benchmark

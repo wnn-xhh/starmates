@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Office,preview} from './state-engine.mjs';
-import {pairs,pairing} from './public/pairs.js';
-import {dayKey} from './public/members.js';
-import {Bonds,gifts} from './bonds.mjs';
-import {episodes} from './episodes.mjs';
+import {Office,preview} from '../src/state-engine.mjs';
+import {pairs,pairing} from '../public/pairs.js';
+import {dayKey} from '../public/members.js';
+import {Bonds,gifts} from '../src/bonds.mjs';
+import {episodes} from '../src/episodes.mjs';
 
 const base=+new Date(2026,9,1,10);
 const minute=60000,day=24*60*minute;

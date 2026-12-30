@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {TOOL_CATALOG, detectTools, launchTool} from './tools.mjs';
-import {toolIcon} from './public/tool-icons.js';
+import {TOOL_CATALOG, detectTools, launchTool} from '../src/tools.mjs';
+import {toolIcon} from '../public/tool-icons.js';
 
 test('every catalog tool has a valid official URL and a local downloaded icon file', async () => {
   for (const item of TOOL_CATALOG) {

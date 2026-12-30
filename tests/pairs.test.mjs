@@ -1,10 +1,10 @@
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {members} from './public/members.js';
-import {reactions} from './public/reactions.js';
-import {pairs,pairing,encounter,moments} from './public/pairs.js';
-import {Office,preview} from './state-engine.mjs';
+import {members} from '../public/members.js';
+import {reactions} from '../public/reactions.js';
+import {pairs,pairing,encounter,moments} from '../public/pairs.js';
+import {Office,preview} from '../src/state-engine.mjs';
 
 const now=1800000000000;
 const ids=Object.keys(members);

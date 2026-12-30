@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Office,preferences,preview} from './state-engine.mjs';
-import {members} from './public/members.js';
-import {cast,duetFor,handheld} from './public/duets.js';
+import {Office,preferences,preview} from '../src/state-engine.mjs';
+import {members} from '../public/members.js';
+import {cast,duetFor,handheld} from '../public/duets.js';
 import {readFileSync} from 'node:fs';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
-import {officeService} from './office-service.mjs';
+import {officeService} from '../src/office-service.mjs';
 
 const base=1800000000000;
 test('power saving is optional and keeps interaction timing intact',()=>{
@@ -58,7 +58,7 @@ test('illustrated pairs match their own atlas, timing, and direction only',()=>{
     assert.equal(d.reverse,false);
     assert.equal(d.times[0],1880);
     assert.ok(d.times.every((ms,i)=>ms<5720&&(!i||ms>d.times[i-1])));
-    const png=readFileSync(new URL('./public/duet-'+kind+'.png',import.meta.url));
+    const png=readFileSync(new URL('../public/duet-'+kind+'.png',import.meta.url));
     assert.equal(png.readUInt32BE(16),416*4);
     assert.equal(png.readUInt32BE(20),240*Math.ceil(d.times.length/4));
     const back=preview(b,a,kind,base,{}).meeting.duet;
@@ -204,7 +204,7 @@ test('every role gets its own greeting and reply, clip numbers and a shared cont
 });
 
 test('painted handoffs use unique stationery and separate food, drink and print crops',()=>{
-  const sheet=readFileSync(new URL('./public/office-handheld.png',import.meta.url));
+  const sheet=readFileSync(new URL('../public/office-handheld.png',import.meta.url));
   assert.equal(sheet.readUInt32BE(16),1254);
   assert.equal(sheet.readUInt32BE(20),1254);
   const cells=Object.keys(members).map(id=>handheld('handoff',id));

@@ -3,17 +3,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {Worker} from 'node:worker_threads';
-import {officeService} from './office-service.mjs';
-import {exchangeRate} from './exchange.mjs';
-import {createPriceSync} from './price-sync.mjs';
-import {detectTools,launchTool} from './tools.mjs';
+import {officeService} from './src/office-service.mjs';
+import {exchangeRate} from './src/exchange.mjs';
+import {createPriceSync} from './src/price-sync.mjs';
+import {detectTools,launchTool} from './src/tools.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 4317);
 const desktop = process.env.STARMATES_DESKTOP === '1';
 const dir=process.env.STARMATES_DATA || (desktop?path.join(process.env.LOCALAPPDATA,'StarMates','data'):path.join(root,'.local'));
 if(desktop&&!process.env.STARMATES_DATA){
-  const {importPreviousData}=await import('./migration.mjs');
+  const {importPreviousData}=await import('./src/migration.mjs');
   await importPreviousData(process.env.LOCALAPPDATA);
 }
 const settingsFile = path.join(dir,'billing.json');
@@ -48,7 +48,7 @@ const background=()=>scan().catch(()=>{});
 const office=await officeService(dir,background,desktop);
 function scan(){
   if(scanning)return scanning;
-  worker??=new Worker(new URL('./scan-worker.mjs',import.meta.url),{workerData:{started}});
+  worker??=new Worker(new URL('./src/scan-worker.mjs',import.meta.url),{workerData:{started}});
   const entries=prices.status().entries;
   const active=worker;
   scanning=new Promise((resolve,reject)=>{

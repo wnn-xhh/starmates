@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {importPreviousData} from './migration.mjs';
+import {importPreviousData} from '../src/migration.mjs';
 
 test('StarMates imports earlier Windows profiles once and preserves user changes',async t=>{
   const base=await fs.mkdtemp(path.join(os.tmpdir(),'starmates-'));

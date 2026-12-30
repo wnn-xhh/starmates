@@ -1,5 +1,5 @@
 import {parentPort,workerData} from 'node:worker_threads';
-import {setDownloadedPrices} from './public/pricing.js';
+import {setDownloadedPrices} from '../public/pricing.js';
 import {collect} from './collector.mjs';
 
 let seen=new Set();

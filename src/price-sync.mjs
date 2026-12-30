@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {sources} from './price-sources.mjs';
-import {setDownloadedPrices} from './public/pricing.js';
+import {setDownloadedPrices} from '../public/pricing.js';
 
 const hour=3600000;
 const maxBytes=8*1024*1024;

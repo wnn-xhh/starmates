@@ -3,9 +3,9 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {createPriceSync} from './price-sync.mjs';
-import {sources} from './price-sources.mjs';
-import {officialAmount,officialPrice,setDownloadedPrices} from './public/pricing.js';
+import {createPriceSync} from '../src/price-sync.mjs';
+import {sources} from '../src/price-sources.mjs';
+import {officialAmount,officialPrice,setDownloadedPrices} from '../public/pricing.js';
 
 const openAI=sources.find(s=>s.provider==='OpenAI');
 const claude=sources.find(s=>s.provider==='Anthropic');

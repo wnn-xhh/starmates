@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Office} from './state-engine.mjs';
-import {decode,activityKey} from './watcher.mjs';
+import {Office} from '../src/state-engine.mjs';
+import {decode,activityKey} from '../src/watcher.mjs';
 
 const base=Date.UTC(2026,0,1,9);
 function setup(config={}){

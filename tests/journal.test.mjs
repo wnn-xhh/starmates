@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Office,preview,defaults} from './state-engine.mjs';
-import {decode} from './watcher.mjs';
-import {journalTotals,leaderboard,dayKey,members} from './public/members.js';
-import {reactions} from './public/reactions.js';
+import {Office,preview,defaults} from '../src/state-engine.mjs';
+import {decode} from '../src/watcher.mjs';
+import {journalTotals,leaderboard,dayKey,members} from '../public/members.js';
+import {reactions} from '../public/reactions.js';
 
 const base=+new Date(2026,2,15,10);
 const think={kind:'activity',model:'gpt',running:true,focus:'thinking'};

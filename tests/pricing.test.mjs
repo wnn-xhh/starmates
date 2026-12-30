@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {officialAmount,officialPrice,convert} from './public/pricing.js';
-import {parseECB} from './exchange.mjs';
+import {officialAmount,officialPrice,convert} from '../public/pricing.js';
+import {parseECB} from '../src/exchange.mjs';
 
 test('prices each request before aggregating prompt-length tiers',()=>{
   const row={model:'GPT-6.1 Sol',input:160000,read:0,write:0,output:100};

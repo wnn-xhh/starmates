@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {Readable} from 'node:stream';
-import {importCharacterPackZip, inspectInstalledPacks, downloadAndImportPack, PackImportError} from './character-packs.mjs';
-import {officeService} from './office-service.mjs';
+import {importCharacterPackZip, inspectInstalledPacks, downloadAndImportPack, PackImportError} from '../src/character-packs.mjs';
+import {officeService} from '../src/office-service.mjs';
 
 function crc32(buf) {
   let c = 0xffffffff;

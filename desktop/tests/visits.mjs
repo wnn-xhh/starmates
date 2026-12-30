@@ -1,6 +1,6 @@
 import {pairs,moments} from '../../public/pairs.js';
-import {Bonds} from '../../bonds.mjs';
-import {preview,defaults} from '../../state-engine.mjs';
+import {Bonds} from '../../src/bonds.mjs';
+import {preview,defaults} from '../../src/state-engine.mjs';
 import {members,workstations} from '../../public/members.js';
 import fs from 'node:fs';
 const cast=[['claude','qwen'],['gpt','deepseek'],['doubao','gemini'],['kimi','grok'],['glm','intern'],['minimax','gpt']];

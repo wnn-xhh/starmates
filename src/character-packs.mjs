@@ -3,7 +3,7 @@ import {createWriteStream} from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import {members} from './public/members.js';
+import {members} from '../public/members.js';
 
 export const OFFICIAL_PACKS = {
   a: {

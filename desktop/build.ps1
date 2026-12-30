@@ -55,12 +55,11 @@ try {
         Copy-ZipFile $zip 'runtimes/win-x64/native/WebView2Loader.dll' (Join-Path $payload 'WebView2Loader.dll')
         foreach ($name in @('LICENSE','NOTICE')) { Copy-ZipFile $zip "$name.txt" (Join-Path $notices "WebView2-$name.txt") }
     } finally { $zip.Dispose() }
-    foreach ($name in @('server.mjs','migration.mjs','agents.mjs','antigravity.mjs','collector.mjs','exchange.mjs','price-sources.mjs','price-sync.mjs','package.json','watcher.mjs','office-service.mjs','state-engine.mjs','scan-worker.mjs','character-packs.mjs','tools.mjs')) {
+    foreach ($name in @('server.mjs','package.json')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
     }
-    foreach($name in @('bonds.mjs','episodes.mjs')){
-        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $app
-    }
+    $src = [IO.Directory]::CreateDirectory((Join-Path $app 'src')).FullName
+    Copy-Item -Path (Join-Path $root 'src/*.mjs') -Destination $src
     $public = [IO.Directory]::CreateDirectory((Join-Path $app 'public')).FullName
     foreach($name in @('album.js','album.css','story-player.js')){
         Copy-Item -LiteralPath (Join-Path $root "public/$name") -Destination $public

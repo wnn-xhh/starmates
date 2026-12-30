@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {scanAgents} from './agents.mjs';
-import {officialAmount} from './public/pricing.js';
+import {officialAmount} from '../public/pricing.js';
 
 const codex = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const claude = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');

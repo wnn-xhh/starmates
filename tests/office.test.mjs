@@ -4,11 +4,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {Office,preview,scenarios,preferences} from './state-engine.mjs';
-import {decode,watchActivity} from './watcher.mjs';
-import {family,leaderboard,dayKey,members,profiles,workstations} from './public/members.js';
-import {reactions,createPicker,removeMatte} from './public/reactions.js';
-import {motionAsset} from './office-service.mjs';
+import {Office,preview,scenarios,preferences} from '../src/state-engine.mjs';
+import {decode,watchActivity} from '../src/watcher.mjs';
+import {family,leaderboard,dayKey,members,profiles,workstations} from '../public/members.js';
+import {reactions,createPicker,removeMatte} from '../public/reactions.js';
+import {motionAsset} from '../src/office-service.mjs';
 
 test('animation matte profiles clear pale backing without changing ink or hard-cutting the silhouette',async()=>{
   const profiles=JSON.parse(await fs.readFile('public/sprite-mattes.json','utf8'));
@@ -384,7 +384,7 @@ test('idle companions can be fixed independently and never mask real work',()=>{
 });
 
 test('paging keeps the current position, clamps on shrink and resets after filtering',async()=>{
-  const {paginate,changePage}=await import('./public/paging.js');
+  const {paginate,changePage}=await import('../public/paging.js');
   const items=Array.from({length:21},(_,i)=>i);
   assert.equal(paginate('test',items,['a']).rows.length,10);
   changePage('test',3);

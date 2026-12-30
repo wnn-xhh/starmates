@@ -5,10 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
-import {watchAntigravity} from './watcher.mjs';
-import {antigravityActivity} from './antigravity.mjs';
-import {scanAgents} from './agents.mjs';
-import {officialAmount} from './public/pricing.js';
+import {watchAntigravity} from '../src/watcher.mjs';
+import {antigravityActivity} from '../src/antigravity.mjs';
+import {scanAgents} from '../src/agents.mjs';
+import {officialAmount} from '../public/pricing.js';
 
 // Synthetic protobuf fields. No real Antigravity conversation is needed.
 function varint(n){

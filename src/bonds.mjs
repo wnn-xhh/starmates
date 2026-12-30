@@ -1,5 +1,5 @@
-import {dayKey} from './public/members.js';
-import {pairs,pairing} from './public/pairs.js';
+import {dayKey} from '../public/members.js';
+import {pairs,pairing} from '../public/pairs.js';
 import {episodes} from './episodes.mjs';
 
 export const levels=['初识','熟悉','好友','默契搭档','最佳拍档'];

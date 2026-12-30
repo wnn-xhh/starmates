@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pairs} from './public/pairs.js';
-import {number,storyTake,paintStory} from './public/story-player.js';
-import {episodes} from './episodes.mjs';
+import {pairs} from '../public/pairs.js';
+import {number,storyTake,paintStory} from '../public/story-player.js';
+import {episodes} from '../src/episodes.mjs';
 
 test('55 story sheets and keepsakes use their own RGBA resources and keep the daily takes intact',()=>{
   const assets=new Set();
@@ -11,10 +11,10 @@ test('55 story sheets and keepsakes use their own RGBA resources and keep the da
     const id=number(p.number);
     assert.ok(episodes[p.id].badge);
     for(const [prefix,w,h] of [['story-pair',1664,720],['keepsake',256,256]]){
-      const data=readFileSync(new URL('./public/'+prefix+'-'+id+'.png',import.meta.url));
+      const data=readFileSync(new URL('../public/'+prefix+'-'+id+'.png',import.meta.url));
       assert.deepEqual([data.toString('ascii',1,4),data.readUInt32BE(16),data.readUInt32BE(20),data[25]],['PNG',w,h,6]);
       assets.add(data.subarray(Math.floor(data.length/2),Math.floor(data.length/2)+48).toString('hex'));
-      if(prefix==='story-pair')assert.ok(!data.equals(readFileSync(new URL('./public/duet-pair-'+id+'.png',import.meta.url))));
+      if(prefix==='story-pair')assert.ok(!data.equals(readFileSync(new URL('../public/duet-pair-'+id+'.png',import.meta.url))));
     }
   }
   assert.equal(assets.size,110);

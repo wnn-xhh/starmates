@@ -1,4 +1,4 @@
-import {referenceFX} from './public/pricing.js';
+import {referenceFX} from '../public/pricing.js';
 
 let snapshot=referenceFX, nextAttempt=0, pending;
 export function parseECB(xml){
